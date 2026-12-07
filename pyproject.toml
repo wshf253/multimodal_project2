@@ -20,6 +20,7 @@ dependencies = [
     "requests",                    # used by NVIDIA's download_ffhq.py
     "pyyaml",
     "wandb",
+    "gdown>=6.5.2",                # fetches the FFHQ metadata JSON past Google Drive's large-file warning page
 ]
 
 [tool.uv]

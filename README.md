@@ -80,6 +80,10 @@ uv run python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_
 
 ### If a download fails
 - **FLUX AE 401/403**: register a Hugging Face token with `uv run hf auth login` and run again.
+- **FFHQ metadata JSON ("Incorrect file size")**: Google Drive answers the 255 MB JSON with a virus-scan warning page
+  that NVIDIA's script cannot get past, so `download_data.sh` fetches the JSON with `gdown` and checks its MD5 first.
+  If that still fails, download it in a browser from https://drive.google.com/file/d/16N0RV4fHI6joBuKbQAoG34V_cQk7vxSA,
+  copy it to `data/ffhq/ffhq-dataset-v2.json`, and rerun the script.
 - **FFHQ Google Drive quota**: the script retries up to 5 times, 10 minutes apart. Files already downloaded are skipped,
   so rerunning `bash scripts/download_data.sh` resumes the download.
 - **AE source**: the course-specified [diffusers/FLUX.1-vae](https://huggingface.co/diffusers/FLUX.1-vae), downloaded to `checkpoints/flux-vae/`.
