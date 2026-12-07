@@ -12,13 +12,13 @@ def autocast(enabled: bool, device_type: str = "cuda"):
 
 
 class Method:
-    """학습 목표(loss)와 생성 절차(sample)를 묶은 인터페이스.
+    """Interface bundling a training objective (loss) and a generation procedure (sample).
 
-    loss(model, x0, step)        -> (스칼라 loss, 로그 dict)
-    sample(model, noise, amp)    -> 생성 latent x̂ (정규화 공간)
-    noise_shape(model)           -> 생성 시작 노이즈 모양 (배치 제외)
-    nfe_module(model)            -> NFE 를 세는 대상 모듈
-    nfe                          -> 이미지당 네트워크 forward 횟수
+    loss(model, x0, step)        -> (scalar loss, log dict)
+    sample(model, noise, amp)    -> generated latents x̂ (normalized space)
+    noise_shape(model)           -> shape of the starting noise (without batch)
+    nfe_module(model)            -> module whose forward calls are counted as NFE
+    nfe                          -> network forward calls per image
     """
     kind: str = ""
 

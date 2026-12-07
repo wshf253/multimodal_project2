@@ -1,8 +1,8 @@
-"""clean-fid 기반 FID 유틸 (개발/체크포인트 선택용).
+"""FID utilities based on clean-fid (for development / checkpoint selection).
 
-* 특징 추출은 clean-fid 의 표준 Inception-v3 ('clean' 모드)를 그대로 사용합니다.
-* 최종 보고 FID 는 과제에서 제공한 평가 스크립트 + 제공 test 통계로 다시 계산하세요.
-* 체크포인트 선택/하이퍼파라미터 튜닝에는 학습 이미지로 만든 통계(make_fid_stats.py)를 쓰는 것을 권장합니다.
+* Features come from clean-fid's standard Inception-v3 ('clean' mode), unchanged.
+* Recompute the final reported FID with the course-provided evaluation script and test statistics.
+* For checkpoint selection / hyperparameter tuning, prefer statistics of the training images (make_fid_stats.py).
 """
 from __future__ import annotations
 
@@ -16,12 +16,12 @@ _SIGMA_KEYS = ("sigma", "cov", "s", "sigma_real")
 
 
 def load_stats(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
-    """npz(mu, sigma) 통계 로드. 키 이름이 조금 달라도 찾아 봅니다."""
+    """Load npz (mu, sigma) statistics. Tolerates slightly different key names."""
     d = np.load(path)
     mu = next((d[k] for k in _MU_KEYS if k in d.files), None)
     sigma = next((d[k] for k in _SIGMA_KEYS if k in d.files), None)
     if mu is None or sigma is None:
-        raise KeyError(f"{path}: mu/sigma 키를 찾을 수 없습니다. 들어 있는 키: {d.files}")
+        raise KeyError(f"{path}: cannot find mu/sigma keys. Keys present: {d.files}")
     mu, sigma = np.asarray(mu, np.float64), np.asarray(sigma, np.float64)
     assert mu.shape == (2048,) and sigma.shape == (2048, 2048), (mu.shape, sigma.shape)
     return mu, sigma
@@ -29,7 +29,7 @@ def load_stats(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
 
 def save_stats(path: str | Path, mu: np.ndarray, sigma: np.ndarray, **meta) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, mu=mu, sigma=sigma, **meta)  # clean-fid 와 같은 키(mu, sigma)
+    np.savez_compressed(path, mu=mu, sigma=sigma, **meta)  # same keys as clean-fid (mu, sigma)
 
 
 def stats_from_features(feats: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -38,8 +38,8 @@ def stats_from_features(feats: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def frechet_distance(mu1, sigma1, mu2, sigma2, eps: float = 1e-6) -> float:
-    """clean-fid 의 frechet_distance 와 같은 수식.
-    (최신 SciPy 에서는 clean-fid 가 쓰는 sqrtm(..., disp=False) 인자가 없어져 에러가 나므로 직접 구현)"""
+    """Same formula as clean-fid's frechet_distance.
+    (Reimplemented because newer SciPy removed the sqrtm(..., disp=False) argument clean-fid uses, which raises an error.)"""
     from scipy import linalg
     mu1, mu2 = np.atleast_1d(mu1).astype(np.float64), np.atleast_1d(mu2).astype(np.float64)
     sigma1, sigma2 = np.atleast_2d(sigma1).astype(np.float64), np.atleast_2d(sigma2).astype(np.float64)
@@ -57,7 +57,7 @@ def frechet_distance(mu1, sigma1, mu2, sigma2, eps: float = 1e-6) -> float:
 
 def extract_features(files: list[str | Path], device: str = "cuda", batch_size: int = 256,
                      num_workers: int = 8, description: str = "") -> np.ndarray:
-    """이미지 파일 목록 -> Inception pool3 특징 [N, 2048] (clean-fid 'clean' 모드)"""
+    """Image file list -> Inception pool3 features [N, 2048] (clean-fid 'clean' mode)"""
     from cleanfid import fid
     dev = torch.device(device)
     model = fid.build_feature_extractor("clean", device=dev, use_dataparallel=False)
@@ -70,10 +70,10 @@ def fid_of_files(files: list[str | Path], ref_stats: str | Path, **kw) -> float:
     return frechet_distance(mu, sigma, *load_stats(ref_stats))
 
 
-# ---------------------------------------------------------------------------- 메모리 내 이미지용 (학습 중 FID)
+# ---------------------------------------------------------------------------- in-memory images (FID during training)
 class _ArrayResizeDataset(torch.utils.data.Dataset):
-    """clean-fid ResizeDataset 과 같은 전처리(PIL bicubic 299, float, 'clean' 모드)를 uint8 배열에 적용.
-    PNG 는 무손실이므로 PNG 로 저장 후 측정한 값과 동일합니다."""
+    """Apply the same preprocessing as clean-fid's ResizeDataset (PIL bicubic 299, float, 'clean' mode) to a uint8 array.
+    PNG is lossless, so this matches measuring after saving to PNG."""
 
     def __init__(self, arr_nhwc: np.ndarray):
         from cleanfid.resize import build_resizer
@@ -89,7 +89,7 @@ class _ArrayResizeDataset(torch.utils.data.Dataset):
 
 
 class FIDEvaluator:
-    """Inception 모델과 기준 통계를 한 번만 로드해 두고, uint8 이미지 텐서의 FID 를 계산."""
+    """Load the Inception model and reference statistics once, then compute FID of uint8 image tensors."""
 
     def __init__(self, ref_stats: list[str | Path], device: str = "cuda", batch_size: int = 250, num_workers: int = 8):
         self.device = torch.device(device)

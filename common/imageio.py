@@ -1,4 +1,4 @@
-"""생성 이미지 저장 / 제출 형식 검사 (128x128, RGB, 8-bit PNG)."""
+"""Saving generated images / checking the submission format (128x128, RGB, 8-bit PNG)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -23,7 +23,7 @@ def save_uint8_batch(imgs: torch.Tensor, out_dir: str | Path, start_idx: int, di
 
 
 def save_grid(imgs: torch.Tensor, path: str | Path, nrow: int) -> None:
-    """uint8 [N,3,H,W] -> 격자 PNG 한 장 (보고서/미리보기용)"""
+    """uint8 [N,3,H,W] -> one grid PNG (for the report / previews)"""
     n, c, h, w = imgs.shape
     ncol = nrow
     nr = (n + ncol - 1) // ncol
@@ -37,14 +37,14 @@ def save_grid(imgs: torch.Tensor, path: str | Path, nrow: int) -> None:
 
 
 def check_png_folder(folder: str | Path, expected: int | None = None, size: int = 128) -> list[Path]:
-    """폴더 안 PNG 가 모두 size x size RGB 8-bit 인지, 개수가 expected 와 같은지 검사."""
+    """Check that every PNG in the folder is size x size RGB 8-bit and that the count equals expected."""
     files = sorted(Path(folder).glob("*.png"))
     others = [p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() != ".png"]
     errors = []
     if expected is not None and len(files) != expected:
-        errors.append(f"PNG 개수 {len(files)} != 기대값 {expected}")
+        errors.append(f"PNG count {len(files)} != expected {expected}")
     if others:
-        errors.append(f"PNG 가 아닌 파일 {len(others)}개 (예: {others[0].name})")
+        errors.append(f"{len(others)} non-PNG files (e.g. {others[0].name})")
     for p in files:
         with Image.open(p) as im:
             if im.size != (size, size) or im.mode != "RGB":
@@ -52,5 +52,5 @@ def check_png_folder(folder: str | Path, expected: int | None = None, size: int 
                 if len(errors) > 10:
                     break
     if errors:
-        raise ValueError("제출 형식 오류:\n  " + "\n  ".join(errors))
+        raise ValueError("Submission format errors:\n  " + "\n  ".join(errors))
     return files

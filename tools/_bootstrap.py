@@ -1,4 +1,4 @@
-# tools/*.py 를 프로젝트 루트에서 `python tools/xxx.py` 로 실행할 수 있게 경로를 잡아 줍니다.
+# Sets up sys.path so tools/*.py can be run from the project root as `python tools/xxx.py`.
 import sys
 from pathlib import Path
 

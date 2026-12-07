@@ -1,4 +1,4 @@
-"""설정 파일의 모델 파라미터 수와 NFE 를 학습 전에 확인.
+"""Check a config's model parameter count and NFE before training.
 
     python tools/count_params.py configs/vae.yaml configs/diffusion.yaml configs/flow.yaml
     python tools/count_params.py configs/flow.yaml --set model.depth=11
@@ -25,7 +25,7 @@ def main():
         nfe = build_method(kind, cfg["method"]).nfe
         ok = n <= PARAM_CAPS[kind] and nfe <= NFE_CAPS[kind]
         print(f"{path:28s} {kind:9s} params {n / 1e6:7.2f}M / {PARAM_CAPS[kind] / 1e6:.0f}M   "
-              f"NFE {nfe:2d} / {NFE_CAPS[kind]:2d}   {'OK' if ok else '*** 초과 ***'}")
+              f"NFE {nfe:2d} / {NFE_CAPS[kind]:2d}   {'OK' if ok else '*** OVER BUDGET ***'}")
 
 
 if __name__ == "__main__":

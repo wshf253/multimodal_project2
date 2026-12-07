@@ -1,10 +1,10 @@
-"""생성 이미지 폴더의 FID 계산 (+ 제출 형식 검사).
+"""Compute the FID of a folder of generated images (+ submission format check).
 
-예)
+Example:
   python tools/eval_fid.py --folder outputs/flow/fid10k \
-      --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<제공_test_통계>.npz
+      --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
 
-* 최종 보고 수치는 과제에서 제공한 평가 스크립트로 한 번 더 계산해 일치하는지 확인하세요.
+* Recompute the final reported numbers with the course-provided evaluation script and check they match.
 """
 import argparse
 import json
@@ -20,15 +20,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--folder", required=True)
     ap.add_argument("--ref_stats", nargs="+", required=True)
-    ap.add_argument("--expected", type=int, default=10_000, help="기대 이미지 수 (0이면 검사 안 함)")
-    ap.add_argument("--out_json", default=None, help="결과 저장 경로 (기본: <folder>/../fid_<폴더명>.json)")
+    ap.add_argument("--expected", type=int, default=10_000, help="expected image count (0 = skip the check)")
+    ap.add_argument("--out_json", default=None, help="where to save the result (default: <folder>/../fid_<folder name>.json)")
     ap.add_argument("--batch_size", type=int, default=256)
     ap.add_argument("--num_workers", type=int, default=8)
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
 
     files = check_png_folder(args.folder, expected=args.expected or None)
-    print(f"형식 검사 통과: {len(files):,}장 (128x128 RGB PNG)")
+    print(f"format check passed: {len(files):,} images (128x128 RGB PNG)")
     mu, sigma = stats_from_features(extract_features(files, device=args.device, batch_size=args.batch_size,
                                                      num_workers=args.num_workers, description="gen feats "))
     result = {"folder": str(args.folder), "num_images": len(files), "fid": {}}
@@ -40,7 +40,7 @@ def main():
     folder = Path(args.folder)
     out_json = Path(args.out_json) if args.out_json else folder.parent / f"fid_{folder.name}.json"
     out_json.write_text(json.dumps(result, indent=2))
-    print(f"저장: {out_json}")
+    print(f"saved: {out_json}")
 
 
 if __name__ == "__main__":

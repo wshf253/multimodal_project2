@@ -1,4 +1,4 @@
-"""EMA(지수이동평균) 가중치. 생성/평가에는 EMA 모델을 사용합니다. (파라미터 상한 계산에는 포함하지 않음)"""
+"""EMA (exponential moving average) weights. The EMA model is used for sampling/evaluation (not counted toward the parameter cap)."""
 from __future__ import annotations
 
 import copy
@@ -13,7 +13,7 @@ class EMA:
         self.model = copy.deepcopy(model).eval().requires_grad_(False)
 
     def current_decay(self, step: int) -> float:
-        # 초기에는 빠르게 따라가도록: min(decay, (1+step)/(10+step))
+        # track quickly early on: min(decay, (1+step)/(10+step))
         return min(self.decay, (1 + step) / (10 + step)) if self.warmup else self.decay
 
     @torch.no_grad()

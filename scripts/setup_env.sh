@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 가상환경 생성 + 패키지 설치 (RTX PRO 6000 / Blackwell = sm_120 → CUDA 12.8 이상 빌드 필요)
+# Create the virtualenv + install packages (RTX PRO 6000 / Blackwell = sm_120 -> needs a CUDA 12.8+ build)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -1,7 +1,7 @@
-"""이산 시간 DDPM 학습 + DDIM / DPM-Solver++(2M) 샘플링.
+"""Discrete-time DDPM training + DDIM / DPM-Solver++(2M) sampling.
 
     x_t = sqrt(ᾱ_t) x0 + sqrt(1-ᾱ_t) ε,   t ∈ {0..T-1}
-    prediction: 'eps' (과제 기본식) | 'v' (v = sqrt(ᾱ)ε - sqrt(1-ᾱ)x0) | 'x0'
+    prediction: 'eps' (assignment's base formula) | 'v' (v = sqrt(ᾱ)ε - sqrt(1-ᾱ)x0) | 'x0'
     loss_weighting: 'none' | 'min_snr' (Hang et al. 2023, γ=5)
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .base import Method, autocast
 def make_alphas_cumprod(schedule: str, T: int) -> torch.Tensor:
     if schedule == "linear":                       # DDPM (Ho et al.)
         betas = np.linspace(1e-4, 0.02, T, dtype=np.float64)
-    elif schedule == "scaled_linear":              # Stable Diffusion 계열
+    elif schedule == "scaled_linear":              # Stable Diffusion family
         betas = np.linspace(0.00085 ** 0.5, 0.012 ** 0.5, T, dtype=np.float64) ** 2
     elif schedule == "cosine":                     # Nichol & Dhariwal 2021
         s = 0.008
@@ -50,7 +50,7 @@ class DiffusionMethod(Method):
             self._ac[device] = self.ac64.float().to(device)
         return self._ac[device]
 
-    # ------------------------------------------------------------------ 학습
+    # ------------------------------------------------------------------ training
     def loss(self, model, x0, step: int):
         b = x0.shape[0]
         t = torch.randint(0, self.T, (b,), device=x0.device)
@@ -72,9 +72,9 @@ class DiffusionMethod(Method):
         loss = (w * mse).mean()
         return loss, {"mse": mse.mean().detach()}
 
-    # ------------------------------------------------------------------ 샘플링
+    # ------------------------------------------------------------------ sampling
     def timesteps(self):
-        """'trailing' 간격: T-1 에서 시작 (예: 50 step -> 999, 979, ..., 19)"""
+        """'trailing' spacing: starts at T-1 (e.g. 50 steps -> 999, 979, ..., 19)"""
         return (np.round(np.arange(self.T, 0, -self.T / self.steps)) - 1).astype(np.int64)
 
     def _pred_x0_eps(self, model, x, t: int, amp: bool):
@@ -92,7 +92,7 @@ class DiffusionMethod(Method):
         return x0, eps
 
     def noise_shape(self, model):
-        return None                                   # 데이터와 같은 모양 [16,16,16]
+        return None                                   # same shape as the data [16,16,16]
 
     def nfe_module(self, model):
         return model
@@ -109,7 +109,7 @@ class DiffusionMethod(Method):
             ab_t = ac[ts[i + 1]] if i + 1 < len(ts) else torch.tensor(1.0, device=x.device)
             last = i + 1 == len(ts)
             if self.sampler == "ddim" or i == 0 or last:
-                # DDIM (η=0) == 1차 DPM-Solver++ ; 마지막 step 은 ᾱ=1 (깨끗한 데이터) 로 이동
+                # DDIM (eta=0) == first-order DPM-Solver++; the last step goes to ᾱ=1 (clean data)
                 x = ab_t.sqrt() * x0 + (1 - ab_t).sqrt() * eps
             else:
                 lam = lambda ab: 0.5 * torch.log(ab / (1 - ab))       # λ = log(α/σ)

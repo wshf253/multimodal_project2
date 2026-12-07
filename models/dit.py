@@ -1,7 +1,7 @@
-"""Model 3: Flow matching 용 Transformer (DiT 스타일, adaLN-Zero).
+"""Model 3: Transformer for flow matching (DiT style, adaLN-Zero).
 
-16x16 latent 를 2x2 patch 로 나눠 64 토큰 -> Transformer -> 토큰별 속도 -> 원래 모양 [B,16,16,16] 로 복원.
-timestep t ∈ [0,1] 은 sinusoidal 임베딩(t*1000) -> MLP 로 각 블록의 adaLN (shift/scale/gate) 을 조절.
+Split the 16x16 latent into 2x2 patches -> 64 tokens -> Transformer -> per-token velocity -> back to [B,16,16,16].
+The timestep t ∈ [0,1] goes through a sinusoidal embedding (t*1000) -> MLP, which drives each block's adaLN (shift/scale/gate).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .layers import timestep_embedding
 
 
 def sincos_pos_embed_2d(dim: int, grid: int) -> torch.Tensor:
-    """[grid*grid, dim] 고정 2D sin-cos 위치 임베딩 (MAE/DiT 방식)"""
+    """[grid*grid, dim] fixed 2D sin-cos positional embedding (MAE/DiT style)"""
     def emb_1d(d, pos):
         omega = 1.0 / 10000 ** (np.arange(d // 2, dtype=np.float64) / (d / 2.0))
         out = np.einsum("m,d->md", pos.reshape(-1), omega)
@@ -90,7 +90,7 @@ class DiT(nn.Module):
         nn.init.zeros_(self.x_embed.bias)
         nn.init.normal_(self.t_embed[0].weight, std=0.02)
         nn.init.normal_(self.t_embed[2].weight, std=0.02)
-        for blk in self.blocks:                         # adaLN-Zero: 처음엔 각 블록이 항등함수
+        for blk in self.blocks:                         # adaLN-Zero: every block starts as the identity
             nn.init.zeros_(blk.adaLN[-1].weight); nn.init.zeros_(blk.adaLN[-1].bias)
         for m in (self.final_adaLN[-1], self.final_linear):
             nn.init.zeros_(m.weight); nn.init.zeros_(m.bias)

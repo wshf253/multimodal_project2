@@ -1,12 +1,12 @@
-"""세 모델 공통 학습 스크립트.
+"""Shared training script for all three models.
 
-    python train.py --config configs/flow.yaml                       # runs/flow/ 에 저장, 자동 이어하기
+    python train.py --config configs/flow.yaml                       # saves to runs/flow/, resumes automatically
     python train.py --config configs/vae.yaml --name vae_b0.5 --set method.beta=0.5
-    python train.py --config configs/diffusion.yaml --resume none     # 처음부터
+    python train.py --config configs/diffusion.yaml --resume none     # start from scratch
 
-기능: 학습 latent 전체를 GPU 에 올려 배치 샘플링, bf16 autocast, torch.compile, AdamW + warmup(+cosine),
-grad clipping, EMA, WandB/metrics.jsonl 로깅, 주기적 샘플 격자, 주기적 FID(EMA, 10k), best/latest/스냅샷 체크포인트,
-파라미터 상한·NFE 예산 자동 검사.
+Features: all training latents on the GPU with in-memory batch sampling, bf16 autocast, torch.compile, AdamW + warmup (+cosine),
+grad clipping, EMA, WandB/metrics.jsonl logging, periodic sample grids, periodic FID (EMA, 10k), best/latest/snapshot checkpoints,
+automatic parameter-cap and NFE-budget checks.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def lr_lambda(tc: dict):
 
 
 class GPUBatchSampler:
-    """GPU 위에서 epoch 단위 무작위 순열로 인덱스 배치를 뽑음 (DataLoader 불필요)"""
+    """Draw index batches on the GPU from per-epoch random permutations (no DataLoader needed)"""
 
     def __init__(self, n: int, batch_size: int, device, seed: int):
         self.n, self.bs, self.device = n, batch_size, device
@@ -71,9 +71,9 @@ def atomic_save(obj, path: Path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--name", default=None, help="실행 이름 (기본: config 의 kind). 결과는 runs/<name>/")
-    ap.add_argument("--set", nargs="*", default=[], help="설정 덮어쓰기, 예: train.lr=1e-4 model.depth=12")
-    ap.add_argument("--resume", default="auto", help="'auto'(runs/<name>/ckpt/latest.pt 있으면 이어함) | 'none' | 경로")
+    ap.add_argument("--name", default=None, help="run name (default: the config's kind). Outputs go to runs/<name>/")
+    ap.add_argument("--set", nargs="*", default=[], help="config overrides, e.g. train.lr=1e-4 model.depth=12")
+    ap.add_argument("--resume", default="auto", help="'auto' (resume from runs/<name>/ckpt/latest.pt if present) | 'none' | path")
     args = ap.parse_args()
 
     cfg = load_config(args.config, args.set)
@@ -84,7 +84,7 @@ def main():
     (run_dir / "ckpt").mkdir(parents=True, exist_ok=True)
     (run_dir / "samples").mkdir(exist_ok=True)
     for k in ("sample_every", "fid_every", "ckpt_every", "snapshot_every"):
-        assert ec.get(k, 0) % lc["log_every"] == 0, f"eval.{k} 는 log.log_every 의 배수여야 합니다"
+        assert ec.get(k, 0) % lc["log_every"] == 0, f"eval.{k} must be a multiple of log.log_every"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(tc["seed"])
@@ -93,7 +93,7 @@ def main():
     torch.backends.cudnn.benchmark = True
     amp = tc.get("amp", "bf16") == "bf16" and device.type == "cuda"
 
-    # ------------------------------------------------------------------ 데이터 (학습 split latent 만)
+    # ------------------------------------------------------------------ data (training-split latents only)
     cache = torch.load(cfg["data"]["latents"], map_location="cpu")
     h = cache["h"]
     if cfg["data"].get("flip", True) and cache.get("h_flip") is not None:
@@ -105,11 +105,11 @@ def main():
     del cache, h
     print(f"[data] latent {tuple(x_all.shape)} on {device}  (mean {x_all.mean():+.3f}, std {x_all.std():.3f})")
 
-    # ------------------------------------------------------------------ 모델 / 방법 / 최적화
+    # ------------------------------------------------------------------ model / method / optimizer
     model = build_model(cfg["model"]).to(device)
     n_params = check_param_cap(model, kind)
     method = build_method(kind, cfg["method"])
-    assert method.nfe <= NFE_CAPS[kind], f"NFE {method.nfe} > 예산 {NFE_CAPS[kind]}"
+    assert method.nfe <= NFE_CAPS[kind], f"NFE {method.nfe} > budget {NFE_CAPS[kind]}"
     print(f"[method] {method.describe()}")
     ema = EMA(model, tc["ema_decay"], warmup=tc.get("ema_warmup", True))
     opt = torch.optim.AdamW(model.parameters(), lr=tc["lr"], betas=tuple(tc.get("betas", (0.9, 0.999))),
@@ -125,16 +125,16 @@ def main():
         opt.load_state_dict(ck["opt"]); sched.load_state_dict(ck["sched"])
         step, train_time = ck["step"], ck.get("train_time", 0.0)
         best_fid, wandb_id = ck.get("best_fid", float("inf")), ck.get("wandb_id")
-        print(f"[resume] {resume_path} 에서 step {step} 부터 이어서 학습")
+        print(f"[resume] resuming from {resume_path} at step {step}")
     dump_config(cfg, run_dir / "config.yaml")
 
     train_model = torch.compile(model) if tc.get("compile", False) and device.type == "cuda" else model
 
-    # ------------------------------------------------------------------ 로깅
+    # ------------------------------------------------------------------ logging
     wb = None
     if lc.get("wandb_mode", "online") != "disabled":
         import wandb
-        wandb_id = wandb_id or uuid.uuid4().hex[:8]          # 재시작 시 같은 WandB run 으로 이어 기록
+        wandb_id = wandb_id or uuid.uuid4().hex[:8]          # keeps logging to the same WandB run after a restart
         wb = wandb.init(project=lc["wandb_project"], name=name, id=wandb_id, resume="allow", dir=str(run_dir),
                         mode=lc["wandb_mode"], config={**cfg, "n_params": n_params, "method_desc": method.describe(),
                                                        "num_train_latents": len(x_all)})
@@ -148,7 +148,7 @@ def main():
         metrics_f.write(json.dumps({"step": step, **{k: v for k, v in d.items() if isinstance(v, float)}}) + "\n")
         metrics_f.flush()
 
-    # ------------------------------------------------------------------ 평가 (AE / Inception 은 처음 쓸 때 로드)
+    # ------------------------------------------------------------------ evaluation (AE / Inception loaded on first use)
     res = {}
 
     def ae():
@@ -185,7 +185,7 @@ def main():
         d.update({"fid/nfe": nfe, "fid/eval_minutes": (time.time() - t0) / 60})
         log(d)
         print(f"[fid] step {step}: " + ", ".join(f"{k}={v:.3f}" for k, v in scores.items()) + f" (NFE {nfe})")
-        return scores[Path(ec["ref_stats"][0]).stem]                # 첫 번째 기준 통계로 best 선택
+        return scores[Path(ec["ref_stats"][0]).stem]                # best is chosen by the first reference stats
 
     def ckpt_obj(full: bool, **extra):
         obj = {"kind": kind, "step": step, "cfg": cfg, "n_params": n_params, "method": method.describe(),
@@ -195,7 +195,7 @@ def main():
                        train_time=train_time, best_fid=best_fid, wandb_id=wandb_id)
         return obj
 
-    # ------------------------------------------------------------------ 학습 루프
+    # ------------------------------------------------------------------ training loop
     sampler = GPUBatchSampler(len(x_all), tc["batch_size"], device, seed=tc["seed"] + step)
     model.train()
     acc, n_acc = {}, 0
@@ -208,7 +208,7 @@ def main():
             loss, logs = method.loss(train_model, x0, step)
         opt.zero_grad(set_to_none=True)
         loss.backward()
-        clip = tc.get("grad_clip", 1.0) or float("inf")         # 0 이면 clipping 없이 norm 만 기록
+        clip = tc.get("grad_clip", 1.0) or float("inf")         # 0 = no clipping, only log the norm
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
         opt.step()
         sched.step()
@@ -222,7 +222,7 @@ def main():
         if step % lc["log_every"] == 0:
             vals = {k: (v / n_acc).item() for k, v in acc.items()}
             if not math.isfinite(vals["loss"]):
-                raise FloatingPointError(f"step {step}: loss 가 {vals['loss']} 입니다. lr 을 낮추거나 grad_clip 을 확인하세요.")
+                raise FloatingPointError(f"step {step}: loss is {vals['loss']}. Lower the lr or check grad_clip.")
             dt = time.time() - t_last
             train_time += dt
             d = {f"train/{k}": v for k, v in vals.items()}
@@ -244,7 +244,7 @@ def main():
                 if f < best_fid:
                     best_fid = f
                     atomic_save(ckpt_obj(False, fid=f), run_dir / "ckpt" / "best.pt")
-                    print(f"[ckpt] best 갱신: {f:.3f} @ step {step}")
+                    print(f"[ckpt] new best: {f:.3f} @ step {step}")
                     if wb is not None:
                         wb.summary["best_fid"], wb.summary["best_step"] = f, step
             if ec.get("snapshot_every") and step % ec["snapshot_every"] == 0:
@@ -252,9 +252,9 @@ def main():
             if step % ec["ckpt_every"] == 0 or done:
                 atomic_save(ckpt_obj(True), latest)
             model.train()
-            t_last = time.time()                     # 평가/저장 시간은 학습 시간에서 제외
+            t_last = time.time()                     # evaluation/saving time is excluded from training time
 
-    print(f"[done] {name}: {step} steps, 학습 시간 {train_time / 3600:.2f} h, best FID {best_fid:.3f}")
+    print(f"[done] {name}: {step} steps, training time {train_time / 3600:.2f} h, best FID {best_fid:.3f}")
     if wb is not None:
         wb.summary["train_hours"] = train_time / 3600
         wb.finish()

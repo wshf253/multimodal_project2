@@ -1,4 +1,4 @@
-# torch / torchvision 은 scripts/setup_env.sh 에서 CUDA 12.8 빌드로 따로 설치합니다.
+# torch / torchvision are installed separately (CUDA 12.8 build) by scripts/setup_env.sh.
 diffusers>=0.30
 transformers
 accelerate
@@ -7,7 +7,7 @@ huggingface_hub>=0.34
 clean-fid    # https://github.com/GaParmar/clean-fid
 pyyaml
 numpy
-scipy<1.16   # clean-fid(제공 평가 스크립트 포함)가 sqrtm(disp=False) 를 쓰므로 최신 SciPy 에서는 에러
+scipy<1.16   # clean-fid (including the provided eval script) uses sqrtm(disp=False), which errors on newer SciPy
 pillow
 tqdm
 requests

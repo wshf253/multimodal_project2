@@ -1,4 +1,4 @@
-# Model 1: Latent VAE — conv ResNet encoder/decoder, z = 32x4x4 (512차원), 약 38.4M params (상한 50M, enc+dec 합산)
+# Model 1: Latent VAE — conv ResNet encoder/decoder, z = 32x4x4 (512 dims), ~38.4M params (cap 50M, enc+dec combined)
 kind: vae
 model:
   name: vae
@@ -11,7 +11,7 @@ model:
   z_channels: 32
   dropout: 0.0
 method:
-  beta: 1.0                # 스윕 후보: 0.25 / 0.5 / 1 / 2  (MSE·KL 모두 차원 합 기준)
+  beta: 1.0                # sweep candidates: 0.25 / 0.5 / 1 / 2  (MSE and KL both summed over dimensions)
   kl_warmup_steps: 10000
 data:
   latents: cache/latents/train_latents.pt
@@ -27,7 +27,7 @@ train:
   lr_min_ratio: 0.1
   betas: [0.9, 0.999]
   weight_decay: 0.0
-  grad_clip: 0             # 0 = 끔. 손실이 차원 '합'이라 grad norm 이 커서 1.0 이면 항상 잘림 (Adam 이라 스케일 영향은 작음)
+  grad_clip: 0             # 0 = off. The loss is summed over dims, so grad norms are large and 1.0 would always clip (little effect with Adam)
   ema_decay: 0.999
   amp: bf16
   compile: true

@@ -1,4 +1,4 @@
-# Model 2: Latent diffusion — U-Net (192/384/384, attn 16·8·4), 약 66.1M params (상한 80M)
+# Model 2: Latent diffusion — U-Net (192/384/384, attn 16·8·4), ~66.1M params (cap 80M)
 kind: diffusion
 model:
   name: unet

@@ -1,7 +1,7 @@
-"""Model 2: Latent diffusion U-Net (ADM 스타일) — residual block + self-attention + timestep embedding.
+"""Model 2: Latent diffusion U-Net (ADM style) — residual blocks + self-attention + timestep embedding.
 
-입력: noisy latent x_t [B,16,16,16], timestep t [B] (0..T-1, float)
-출력: 예측값 (eps / v / x0 중 method 설정에 따름), 입력과 같은 모양
+Input: noisy latent x_t [B,16,16,16], timestep t [B] (0..T-1, float)
+Output: the prediction (eps / v / x0 depending on the method config), same shape as the input
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ class UNet(nn.Module):
         self.out = nn.Sequential(norm(cur), nn.SiLU(), zero_module(nn.Conv2d(cur, in_ch, 3, padding=1)))
 
     def forward(self, x, t):
-        # time_embed 의 입력(sinusoidal)은 fp32 로 만들고, 이후 연산은 autocast 를 따름
+        # the sinusoidal input to time_embed is built in fp32; later ops follow autocast
         emb = self.time_embed(timestep_embedding(t, self.ch))
         hs = []
         h = x

@@ -1,10 +1,10 @@
-"""체크포인트(EMA)로 제출용 이미지 생성.
+"""Generate submission images from a checkpoint (EMA weights).
 
     python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
-        -> outputs/flow/fid/00000.png ... 09999.png    (FID 용 10,000장, seed 0)
-           outputs/flow/qual/00000.png ... 00019.png   (정성 평가용 20장, 별도 seed — FID 세트와 겹치지 않음)
-           outputs/flow/sample_meta.json                 (샘플러, NFE, seed, 파라미터 수 등 보고서용 기록)
-    샘플러만 바꿔 보기:  --set method.sampler=euler method.steps=50
+        -> outputs/flow/fid/00000.png ... 09999.png    (10,000 images for FID, seed 0)
+           outputs/flow/qual/00000.png ... 00019.png   (20 images for qualitative grading, separate seed — no overlap with the FID set)
+           outputs/flow/sample_meta.json                 (sampler, NFE, seeds, parameter count, etc. for the report)
+    Try a different sampler:  --set method.sampler=euler method.steps=50
 """
 from __future__ import annotations
 
@@ -34,9 +34,9 @@ def main():
     ap.add_argument("--qual_n", type=int, default=20)
     ap.add_argument("--qual_seed", type=int, default=20261216)
     ap.add_argument("--batch_size", type=int, default=1000)
-    ap.add_argument("--set", nargs="*", default=[], help="샘플러 설정 덮어쓰기 (method.* 만 의미 있음)")
-    ap.add_argument("--ref_stats", nargs="*", default=[], help="주면 생성 직후 FID 도 계산")
-    ap.add_argument("--no_amp", action="store_true", help="bf16 대신 fp32 로 샘플링")
+    ap.add_argument("--set", nargs="*", default=[], help="override sampler settings (only method.* is meaningful)")
+    ap.add_argument("--ref_stats", nargs="*", default=[], help="if given, also compute FID right after generation")
+    ap.add_argument("--no_amp", action="store_true", help="sample in fp32 instead of bf16")
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -65,13 +65,13 @@ def main():
         save_uint8_batch(imgs, out / sub, start_idx=0)
         check_png_folder(out / sub, expected=n)
         meta["sets"][sub] = {"n": n, "seed": seed, "nfe_per_image": nfe, "seconds": time.time() - t0}
-        print(f"[{sub}] {n}장 저장, NFE {nfe}, {time.time() - t0:.1f}s -> {out / sub}")
+        print(f"[{sub}] saved {n} images, NFE {nfe}, {time.time() - t0:.1f}s -> {out / sub}")
         if sub == "fid" and args.ref_stats:
             scores = FIDEvaluator(args.ref_stats, device=str(device))(imgs)
             meta["sets"][sub]["fid"] = scores
             print("  FID: " + ", ".join(f"{k}={v:.3f}" for k, v in scores.items()))
     (out / "sample_meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-    print(f"저장: {out / 'sample_meta.json'}")
+    print(f"saved: {out / 'sample_meta.json'}")
 
 
 if __name__ == "__main__":

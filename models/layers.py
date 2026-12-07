@@ -1,4 +1,4 @@
-"""공통 레이어: timestep 임베딩, ResBlock(조건부 scale-shift), 2D self-attention, 업/다운샘플."""
+"""Shared layers: timestep embedding, ResBlock (conditional scale-shift), 2D self-attention, up/downsampling."""
 from __future__ import annotations
 
 import math
@@ -26,7 +26,7 @@ def zero_module(m: nn.Module) -> nn.Module:
 
 
 class GroupNorm32(nn.GroupNorm):
-    """bf16 autocast 에서도 정규화 통계는 fp32 로 계산"""
+    """Compute normalization statistics in fp32 even under bf16 autocast"""
 
     def forward(self, x):
         return super().forward(x.float()).to(x.dtype)
@@ -37,7 +37,7 @@ def norm(ch: int) -> nn.GroupNorm:
 
 
 class ResBlock(nn.Module):
-    """GN-SiLU-Conv-(조건 scale/shift)-GN-SiLU-Dropout-Conv + skip. emb_dim=None 이면 무조건부(VAE용)."""
+    """GN-SiLU-Conv-(conditional scale/shift)-GN-SiLU-Dropout-Conv + skip. emb_dim=None means unconditional (for the VAE)."""
 
     def __init__(self, in_ch: int, out_ch: int, emb_dim: int | None = None, dropout: float = 0.0):
         super().__init__()
@@ -60,7 +60,7 @@ class ResBlock(nn.Module):
 
 
 class AttnBlock(nn.Module):
-    """공간 위치를 토큰으로 보는 multi-head self-attention (SDPA = flash attention 커널)."""
+    """Multi-head self-attention over spatial positions as tokens (SDPA = flash attention kernels)."""
 
     def __init__(self, ch: int, head_dim: int = 64):
         super().__init__()
@@ -96,7 +96,7 @@ class Upsample(nn.Module):
 
 
 class EmbSequential(nn.Sequential):
-    """(x, emb) 를 받아 각 레이어에 emb 를 넘겨 주는 Sequential"""
+    """Sequential that takes (x, emb) and passes emb to each layer"""
 
     def forward(self, x, emb=None):
         for layer in self:

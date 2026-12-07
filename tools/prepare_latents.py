@@ -1,11 +1,11 @@
-"""학습 이미지 60,000장(+좌우반전)을 FLUX AE 로 한 번만 인코딩해 캐시하고, 채널별 정규화 통계를 계산.
+"""Encode the 60,000 training images (+ horizontal flips) with the FLUX AE once, cache them, and compute per-channel normalization stats.
 
-출력 (기본 cache/latents/):
+Outputs (default cache/latents/):
     train_latents.pt  {'h': [60000,16,16,16], 'h_flip': [60000,16,16,16] | None, 'file_idx': [60000]}
-                      * 정규화 전(raw) latent h 를 저장합니다. 학습 코드에서 LatentNormalizer 로 정규화하세요.
-    latent_stats.pt   {'mean': [16], 'std': [16]}  <- 원본 학습 latent(반전 제외)만으로 계산
-    latent_stats.json 보고서용 사람이 읽는 버전
-    preview_recon.png 위: 원본 / 아래: 캐시 latent -> 디코딩 (AE 동작 확인용)
+                      * stores raw (unnormalized) latents h. Normalize them in training code with LatentNormalizer.
+    latent_stats.pt   {'mean': [16], 'std': [16]}  <- computed from original training latents only (no flips)
+    latent_stats.json human-readable copy for the report
+    preview_recon.png top: originals / bottom: cached latents -> decoded (AE sanity check)
 """
 import argparse
 import json
@@ -29,10 +29,10 @@ def main():
     ap.add_argument("--out", default="cache/latents")
     ap.add_argument("--batch_size", type=int, default=256)
     ap.add_argument("--num_workers", type=int, default=8)
-    ap.add_argument("--no_flip", action="store_true", help="좌우반전 latent 를 만들지 않음")
+    ap.add_argument("--no_flip", action="store_true", help="do not create horizontally flipped latents")
     ap.add_argument("--store_dtype", default="fp16", choices=["fp16", "fp32"])
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--limit", type=int, default=None, help="디버그용: 앞에서 N장만")
+    ap.add_argument("--limit", type=int, default=None, help="debug: only the first N images")
     args = ap.parse_args()
 
     torch.backends.cuda.matmul.allow_tf32 = True
@@ -42,7 +42,7 @@ def main():
     store_dtype = torch.float16 if args.store_dtype == "fp16" else torch.float32
     flip = not args.no_flip
 
-    files = split_files(args.data_root, "train")          # 00000-59999 만 사용
+    files = split_files(args.data_root, "train")          # only 00000-59999
     if args.limit:
         files = files[: args.limit]
     n = len(files)
@@ -72,7 +72,7 @@ def main():
         s2 += (hd ** 2).sum(dim=(0, 2, 3)).cpu()
         pos += b
     assert pos == n
-    print(f"인코딩 완료: {n:,}장{' (+반전)' if flip else ''}, {time.time() - t0:.1f}s")
+    print(f"encoding done: {n:,} images{' (+flips)' if flip else ''}, {time.time() - t0:.1f}s")
 
     cnt = n * 16 * 16
     mean = s1 / cnt
@@ -86,18 +86,18 @@ def main():
     (out / "latent_stats.json").write_text(json.dumps(
         {"mean": mean.tolist(), "std": std.tolist(), "num_images": n}, indent=2))
 
-    # ---- 검증: 정규화 후 평균≈0, 표준편차≈1 / 디코딩 미리보기
+    # ---- checks: after normalization mean≈0, std≈1 / decoding preview
     norm = LatentNormalizer(stats["mean"], stats["std"])
     x = norm.normalize(H[: min(n, 5000)].float())
-    print("채널별 mean :", " ".join(f"{v:+.3f}" for v in mean.tolist()))
-    print("채널별 std  :", " ".join(f"{v:.3f}" for v in std.tolist()))
-    print(f"정규화 후 전체 mean {x.mean():+.4f}, std {x.std():.4f}  (≈0, ≈1 이면 정상)")
+    print("per-channel mean:", " ".join(f"{v:+.3f}" for v in mean.tolist()))
+    print("per-channel std :", " ".join(f"{v:.3f}" for v in std.tolist()))
+    print(f"after normalization: mean {x.mean():+.4f}, std {x.std():.4f}  (should be ≈0, ≈1)")
 
     k = min(8, n)
     orig = torch.stack([ImageFiles(files)[i][0] for i in range(k)])
     rec = ae.decode(norm.denormalize(norm.normalize(H[:k].float())))
     save_grid(torch.cat([orig, rec.cpu()]), out / "preview_recon.png", nrow=k)
-    print(f"저장: {out}/train_latents.pt, latent_stats.pt, preview_recon.png")
+    print(f"saved: {out}/train_latents.pt, latent_stats.pt, preview_recon.png")
 
 
 if __name__ == "__main__":

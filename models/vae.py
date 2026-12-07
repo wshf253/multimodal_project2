@@ -1,8 +1,8 @@
-"""Model 1: Latent VAE — 정규화된 FLUX latent x (16x16x16) 위의 β-VAE.
+"""Model 1: Latent VAE — a β-VAE on the normalized FLUX latent x (16x16x16).
 
-encoder q_phi(z|x): x -> (mu, logvar), z 모양 = [z_channels, z_res, z_res]
+encoder q_phi(z|x): x -> (mu, logvar), z shape = [z_channels, z_res, z_res]
 decoder D_theta(z): z -> x_hat (16x16x16)
-생성: z ~ N(0, I) -> D_theta(z)  (decoder 1회)
+generation: z ~ N(0, I) -> D_theta(z)  (one decoder pass)
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class LatentVAE(nn.Module):
             if i != len(chs) - 1:
                 enc.append(Downsample(cur, cur)); res //= 2
         enc += [ResBlock(cur, cur, dropout=dropout), AttnBlock(cur, head_dim), ResBlock(cur, cur, dropout=dropout)]
-        self.encoder = nn.Sequential(*enc)   # ResBlock/AttnBlock 은 emb=None 기본값으로 무조건부 동작
+        self.encoder = nn.Sequential(*enc)   # ResBlock/AttnBlock run unconditionally with the default emb=None
         self.enc_out = nn.Sequential(norm(cur), nn.SiLU(), nn.Conv2d(cur, 2 * z_channels, 3, padding=1))
         self.z_shape = (z_channels, res, res)
 

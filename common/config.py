@@ -1,4 +1,4 @@
-"""YAML 설정 + 명령줄 덮어쓰기:  --set train.lr=1e-4 model.depth=12 method.sampler=euler"""
+"""YAML config + command-line overrides:  --set train.lr=1e-4 model.depth=12 method.sampler=euler"""
 from __future__ import annotations
 
 import copy
@@ -17,13 +17,13 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> dict:
     for item in overrides:
         key, _, raw = item.partition("=")
         if not _:
-            raise ValueError(f"--set 형식은 key=value 입니다: {item}")
+            raise ValueError(f"--set expects key=value: {item}")
         node = cfg
         *parents, leaf = key.split(".")
         for k in parents:
             node = node.setdefault(k, {})
         if leaf not in node:
-            print(f"[config] 경고: 새 키 '{key}' 를 추가합니다 (오타가 아닌지 확인하세요)")
+            print(f"[config] warning: adding new key '{key}' (check for typos)")
         node[leaf] = yaml.safe_load(raw)
     return cfg
 

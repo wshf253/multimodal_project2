@@ -1,10 +1,10 @@
-"""AE 재구성 상한(FID 하한) 측정 — 보고서의 기준선 표에 사용.
+"""Measure the AE reconstruction ceiling (FID floor) — for the baseline table in the report.
 
-학습 이미지 N장(기본 10,000, seed 고정 무작위)에 대해
-  (a) 실제 학습 이미지 자체의 FID       -> 표본 수 10k 에서의 '진짜 데이터' 기준선
-  (b) 캐시 latent -> 정규화 -> 역정규화 -> AE 디코딩 이미지의 FID  -> 생성 모델이 도달할 수 있는 대략적 하한
-을 각 기준 통계(학습 통계, 제공 test 통계)에 대해 계산합니다.
-※ 테스트 이미지는 재구성 대상으로 쓰지 않습니다(과제 규정). 학습 이미지만 재구성합니다.
+For N training images (default 10,000, random with a fixed seed), compute
+  (a) FID of the real training images themselves   -> 'real data' baseline at a sample size of 10k
+  (b) FID of cached latent -> normalize -> denormalize -> AE decode  -> rough floor a generative model can reach
+against each reference (training stats, provided test stats).
+Note: test images are never used as reconstruction targets (assignment rule). Only training images are reconstructed.
 """
 import argparse
 import json
@@ -36,7 +36,7 @@ def main():
 
     files = split_files(args.data_root, "train")
     cache = torch.load(args.latents, map_location="cpu")
-    assert torch.equal(cache["file_idx"], torch.arange(len(cache["file_idx"]))), "캐시 순서가 파일 번호와 다릅니다."
+    assert torch.equal(cache["file_idx"], torch.arange(len(cache["file_idx"]))), "Cache order does not match file numbers."
     g = torch.Generator().manual_seed(args.seed)
     sel = torch.randperm(len(cache["h"]), generator=g)[: args.n].sort().values
 
@@ -48,15 +48,15 @@ def main():
     for s in tqdm(range(0, len(sel), args.batch_size), desc="decode"):
         ids = sel[s:s + args.batch_size]
         h = cache["h"][ids].float()
-        x = norm.normalize(h)                                  # 생성 모델이 보는 공간
-        y = ae.decode(norm.denormalize(x)).cpu()               # 생성 시와 동일한 경로
+        x = norm.normalize(h)                                  # the space the generative models see
+        y = ae.decode(norm.denormalize(x)).cpu()               # same path as generation
         save_uint8_batch(y, rec_dir, start_idx=s)
         ref = torch.stack([load_png_uint8(files[i]) for i in ids.tolist()])
         se += ((y.float() - ref.float()) ** 2).sum().item()
         cnt += y.numel()
     mse = se / cnt
     psnr = 10 * torch.log10(torch.tensor(255.0 ** 2 / mse)).item()
-    print(f"재구성 픽셀 MSE {mse:.2f}, PSNR {psnr:.2f} dB")
+    print(f"reconstruction pixel MSE {mse:.2f}, PSNR {psnr:.2f} dB")
 
     real_files = [files[i] for i in sel.tolist()]
     rec_files = sorted(rec_dir.glob("*.png"))
@@ -70,7 +70,7 @@ def main():
             result["fid"][f"{name}__vs__{Path(ref).name}"] = v
             print(f"FID {name:10s} vs {Path(ref).name}: {v:.3f}")
     (out / "ae_recon_check.json").write_text(json.dumps(result, indent=2))
-    print(f"저장: {out}/ae_recon_check.json")
+    print(f"saved: {out}/ae_recon_check.json")
 
 
 if __name__ == "__main__":

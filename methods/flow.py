@@ -1,9 +1,9 @@
-"""Flow matching (rectified flow) 학습 + Euler / Heun ODE 샘플링.
+"""Flow matching (rectified flow) training + Euler / Heun ODE sampling.
 
-    x_t = (1 - t) x0 + t ε,   t ∈ [0,1],   목표 속도 v = ε - x0
-    생성: t=1 (노이즈) -> t=0 (데이터) 로 dx/dt = v_θ(x, t) 적분
-    t 분포: 'uniform' | 'logit_normal' (SD3, Esser et al. 2024)
-    시간 격자 shift s: t' = s·t / (1 + (s-1)·t)   (s>1 이면 노이즈 쪽(t≈1)에 step 을 더 배치)
+    x_t = (1 - t) x0 + t ε,   t ∈ [0,1],   target velocity v = ε - x0
+    generation: integrate dx/dt = v_θ(x, t) from t=1 (noise) to t=0 (data)
+    t distribution: 'uniform' | 'logit_normal' (SD3, Esser et al. 2024)
+    time-grid shift s: t' = s·t / (1 + (s-1)·t)   (s>1 puts more steps near the noise end, t≈1)
 """
 from __future__ import annotations
 
@@ -64,11 +64,11 @@ class FlowMethod(Method):
         x = noise
         for i in range(self.steps):
             t, tn = ts[i], ts[i + 1]
-            dt = tn - t                                   # 음수 (1 -> 0)
+            dt = tn - t                                   # negative (1 -> 0)
             v = self._v(model, x, t, amp)
             if self.sampler == "euler":
                 x = x + dt * v
-            else:                                         # Heun (2차): step 당 NFE 2
+            else:                                         # Heun (second order): 2 NFE per step
                 xe = x + dt * v
                 v2 = self._v(model, xe, tn, amp)
                 x = x + dt * 0.5 * (v + v2)
