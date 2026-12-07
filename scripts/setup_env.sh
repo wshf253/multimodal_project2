@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Create the virtualenv + install packages (RTX PRO 6000 / Blackwell = sm_120 -> needs a CUDA 12.8+ build)
+# Install the locked environment with uv (RTX PRO 6000 / Blackwell = sm_120 -> CUDA 12.8 build of PyTorch, pinned in uv.lock)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-pip install -r requirements.txt
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv is not installed. Install it with:"
+  echo "  curl -LsSf https://astral.sh/uv/install.sh | sh"
+  exit 1
+fi
 
-python - <<'PY'
+uv sync --locked          # creates .venv with exactly the versions in uv.lock
+
+uv run python - <<'PY'
 import torch
 print("torch", torch.__version__, "| cuda", torch.version.cuda, "| available", torch.cuda.is_available())
 if torch.cuda.is_available():

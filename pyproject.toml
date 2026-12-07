@@ -1,0 +1,36 @@
+[project]
+name = "multimodal-project2"
+version = "0.1.0"
+description = "Unconditional 128x128 FFHQ face generation: latent VAE, latent diffusion and latent flow matching"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # PyTorch comes from the CUDA 12.8 index below (Blackwell / sm_120 support, NVIDIA driver >= 570).
+    "torch>=2.7,<2.12",
+    "torchvision",
+    "diffusers>=0.30",
+    "accelerate",
+    "safetensors",
+    "huggingface_hub>=0.34",       # provides the `hf` CLI
+    "clean-fid",                   # https://github.com/GaParmar/clean-fid
+    "numpy",
+    "scipy<1.16",                  # clean-fid (incl. the provided eval script) uses sqrtm(disp=False), removed in newer SciPy
+    "pillow",
+    "tqdm",
+    "requests",                    # used by NVIDIA's download_ffhq.py
+    "pyyaml",
+    "wandb",
+]
+
+[tool.uv]
+package = false                                   # scripts only, nothing to build
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]   # the GPU server
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"   # for a CUDA 13 driver, cu130 also works (newer torch)
+explicit = true

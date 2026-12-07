@@ -31,6 +31,7 @@ project2/
 │   ├── ae_recon_check.py  eval_fid.py
 │   └── count_params.py         # check parameter count / NFE before training
 ├── scripts/setup_env.sh  scripts/download_data.sh
+├── pyproject.toml  uv.lock  .python-version   # uv project (Python 3.12, torch 2.11 + CUDA 12.8)
 ├── stats/                      # ← put the course-provided test FID statistics here
 ├── data/  checkpoints/  cache/  runs/  outputs/   # created at run time (git-ignored)
 ```
@@ -42,33 +43,43 @@ git clone https://github.com/wshf253/multimodal_project2.git project2
 cd project2
 ```
 
-## Setup and data preparation (run from the project root)
+## Environment (uv)
+
+Dependencies are managed with [uv](https://docs.astral.sh/uv/). `uv.lock` pins every version, including
+PyTorch 2.11.0 built for CUDA 12.8 (Blackwell / sm_120 support, NVIDIA driver ≥ 570).
 
 ```bash
-# 0) Environment (RTX PRO 6000 = Blackwell sm_120 → needs a CUDA 12.8 build of PyTorch)
-bash scripts/setup_env.sh
-source .venv/bin/activate
+curl -LsSf https://astral.sh/uv/install.sh | sh   # install uv once, if missing
+bash scripts/setup_env.sh                         # = uv sync --locked + a GPU / bf16 check
+```
 
+- Run everything through `uv run` (e.g. `uv run python train.py ...`), or `source .venv/bin/activate` first and use `python` directly.
+- Add a package with `uv add <name>` and commit the updated `pyproject.toml` and `uv.lock`.
+- If the server driver supports CUDA 13 and you want a newer PyTorch, change the index in `pyproject.toml`
+  to `https://download.pytorch.org/whl/cu130`, relax the `torch<2.12` bound, and run `uv lock`.
+
+## Data preparation (run from the project root)
+
+```bash
 # 1) Download: FLUX AE (~160 MB) + FFHQ 128x128, 70,000 images (~2 GB) + integrity check
 bash scripts/download_data.sh
-python tools/verify_dataset.py --full
+uv run python tools/verify_dataset.py --full
 
 # 2) Cache training latents + normalization statistics (a few minutes)
-python tools/prepare_latents.py
+uv run python tools/prepare_latents.py
 #    → cache/latents/{train_latents.pt, latent_stats.pt, latent_stats.json, preview_recon.png}
 #    In preview_recon.png the top row (originals) and bottom row (reconstructions) should look nearly identical
 
 # 3) FID statistics of the 60k training images (for tuning / checkpoint selection)
-python tools/make_fid_stats.py
+uv run python tools/make_fid_stats.py
 #    → cache/fid_stats/ffhq_train60k_clean.npz
 
 # 4) AE reconstruction baseline (add the provided test statistics if they are in stats/)
-python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
+uv run python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
 ```
 
 ### If a download fails
-- **FLUX AE 401/403**: register a Hugging Face token with `hf auth login` and run again.
-  If the `hf` command is missing, use `huggingface-cli download ...` instead.
+- **FLUX AE 401/403**: register a Hugging Face token with `uv run hf auth login` and run again.
 - **FFHQ Google Drive quota**: the script retries up to 5 times, 10 minutes apart. Files already downloaded are skipped,
   so rerunning `bash scripts/download_data.sh` resumes the download.
 - **AE source**: the course-specified [diffusers/FLUX.1-vae](https://huggingface.co/diffusers/FLUX.1-vae), downloaded to `checkpoints/flux-vae/`.
@@ -76,16 +87,16 @@ python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_clean.n
 ## Training
 
 ```bash
-wandb login                                    # once (to skip login, add --set log.wandb_mode=offline)
-python tools/count_params.py configs/*.yaml    # check parameter caps / NFE
+uv run wandb login                                    # once (to skip login, add --set log.wandb_mode=offline)
+uv run python tools/count_params.py configs/*.yaml    # check parameter caps / NFE
 
 # Run concurrently on one GPU (96 GB) — split tmux panes or use nohup
-nohup python train.py --config configs/flow.yaml      > logs_flow.txt 2>&1 &
-nohup python train.py --config configs/diffusion.yaml > logs_diff.txt 2>&1 &
+nohup uv run python train.py --config configs/flow.yaml      > logs_flow.txt 2>&1 &
+nohup uv run python train.py --config configs/diffusion.yaml > logs_diff.txt 2>&1 &
 
 # VAE β sweep (use a different run name for each)
 for b in 0.25 0.5 1 2; do
-  nohup python train.py --config configs/vae.yaml --name vae_b$b --set method.beta=$b > logs_vae_b$b.txt 2>&1 &
+  nohup uv run python train.py --config configs/vae.yaml --name vae_b$b --set method.beta=$b > logs_vae_b$b.txt 2>&1 &
 done
 ```
 
@@ -110,13 +121,13 @@ done
 ## Sampling (submission)
 
 ```bash
-python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow \
+uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow \
     --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
 # -> outputs/flow/fid/ (10,000 images, seed 0), outputs/flow/qual/ (20 images, separate seed), sample_meta.json
 
 # Compare samplers without retraining
-python sample.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion_dpm --set method.sampler=dpmpp_2m
-python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow_euler50 --set method.sampler=euler method.steps=50
+uv run python sample.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion_dpm --set method.sampler=dpmpp_2m
+uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow_euler50 --set method.sampler=euler method.steps=50
 ```
 - Every sampler is deterministic given its initial noise. The same seed gives the same images regardless of batch size.
 - NFE is counted from actual forward calls; exceeding the budget (50) raises an error.
@@ -135,12 +146,12 @@ Generation goes `x̂ → norm.denormalize → FluxAE.decode → uint8 PNG`.
 ## Measuring FID
 
 ```bash
-python tools/eval_fid.py --folder outputs/flow/fid \
+uv run python tools/eval_fid.py --folder outputs/flow/fid \
     --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
 ```
 - Use the **training statistics** for tuning and checkpoint selection; compute the final reported numbers with the
   **provided test statistics and the provided evaluation script**.
-- `scipy<1.16` is pinned: with newer SciPy, clean-fid's `frechet_distance` fails on `sqrtm(disp=False)`.
+- `scipy<1.16` is pinned (scipy 1.15.3 in `uv.lock`): with newer SciPy, clean-fid's `frechet_distance` fails on `sqrtm(disp=False)`.
   (The implementation in `common/fid.py` gives the same values as clean-fid on any SciPy version.)
 
 ## Budget checks
