@@ -85,6 +85,10 @@ uv run python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_
   the official Google Drive files listed in the official metadata JSON. That script's download loop no longer works
   with Google Drive (it fails with "Incorrect file size"), so `download_data.sh` fetches the JSON with `gdown` and the
   thumbnails with `tools/download_ffhq_thumbs.py`. Every file is checked against the size and MD5 in the JSON.
+- **Already have the thumbnails** (e.g. the official `thumbnails128x128.zip`): extract it anywhere under `data/ffhq/` and run
+  `bash scripts/download_data.sh`. Every PNG is checked against the official MD5 (byte-identical or identical pixels),
+  moved into the expected layout `thumbnails128x128/NN000/NNNNN.png`, and only missing or mismatched files are
+  downloaded. Extra copies are moved to `data/ffhq/_unused/`.
 - **Metadata JSON fails**: download it in a browser from https://drive.google.com/file/d/16N0RV4fHI6joBuKbQAoG34V_cQk7vxSA,
   copy it to `data/ffhq/ffhq-dataset-v2.json`, and rerun the script (it checks the MD5).
 - **Thumbnails fail or Drive rate-limits**: the downloader pauses and retries, and the script reruns it up to 6 times,

@@ -3,6 +3,8 @@
 Replaces the download loop of NVIDIA's download_ffhq.py (--thumbs), which fails on today's Google Drive:
 * requests Drive's current direct-download endpoint (drive.usercontent.google.com, confirm=t)
 * verifies every file against the size and MD5 in the official JSON; verified files are skipped on rerun
+* accepts files you already have from another copy if they match the official file MD5 or pixel MD5,
+  moving them into the official layout (thumbnails128x128/NN000/NNNNN.png) when they sit elsewhere
 * retries each file with growing waits, and pauses all workers when Drive signals rate limiting
 * when Drive answers with something other than the PNG, saves that response under <ffhq_dir>/drive_errors/
   and prints its page title, so the cause can be read
@@ -27,6 +29,9 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.ffhq_check import check_file  # noqa: E402
+
 URL_TEMPLATE = "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 REFUSALS = ("rate_limited", "access_denied")          # Drive-wide refusals: pause everyone, not just one file
@@ -50,10 +55,6 @@ def drive_file_id(url: str) -> str:
 
 def md5_bytes(data: bytes) -> str:
     return hashlib.md5(data).hexdigest()
-
-
-def is_valid(path: Path, spec: dict) -> bool:
-    return path.is_file() and path.stat().st_size == spec["file_size"] and md5_bytes(path.read_bytes()) == spec["file_md5"]
 
 
 def classify(resp: requests.Response, data: bytes) -> DriveError:
@@ -206,10 +207,49 @@ def main():
         if tmp.exists():
             tmp.unlink()
 
+    # ---- check what is already on disk: the official location first, then any other PNG with the same file name
     t0 = time.time()
-    todo = [s for s in specs if not is_valid(ffhq_dir / s["file_path"], s)]
-    print(f"{len(specs) - len(todo):,} / {len(specs):,} thumbnails already verified ({time.time() - t0:.0f}s); "
-          f"downloading {len(todo):,} with {args.workers} workers", flush=True)
+    found: dict[int, list[Path]] = {}
+    for p in ffhq_dir.rglob("*.png"):
+        if p.stem.isdigit() and not {"drive_errors", "_unused"} & set(p.relative_to(ffhq_dir).parts):
+            found.setdefault(int(p.stem), []).append(p)
+
+    def resolve(spec):
+        target = ffhq_dir / spec["file_path"]
+        cands = [target] + [p for p in found.get(int(Path(spec["file_path"]).stem), []) if p != target]
+        for c in cands:
+            r = check_file(c, spec)
+            if r:
+                return spec, c, r, cands
+        return spec, None, None, cands
+
+    print(f"checking {sum(len(v) for v in found.values()):,} existing PNGs against the official MD5s ...", flush=True)
+    with ThreadPoolExecutor(8) as ex:
+        resolved = list(ex.map(resolve, specs, chunksize=256))
+    todo, moved, parked, counts = [], 0, 0, {"file": 0, "pixels": 0}
+    for spec, good, r, cands in resolved:
+        target = ffhq_dir / spec["file_path"]
+        if good is None:                     # will be downloaded to target; park other (bad) copies
+            todo.append(spec)
+            good = target
+        else:
+            counts[r] += 1
+        if good != target:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            good.replace(target)
+            moved += 1
+        for c in cands:                      # park other copies so every file number exists once
+            if c != target and c != good and c.is_file():
+                dest = ffhq_dir / "_unused" / c.relative_to(ffhq_dir)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                c.replace(dest)
+                parked += 1
+    print(f"{len(specs) - len(todo):,} / {len(specs):,} thumbnails verified ({counts['file']:,} byte-identical, "
+          f"{counts['pixels']:,} same pixels but re-saved PNG; {moved:,} moved into the official layout; "
+          f"{parked:,} extra copies moved to {ffhq_dir / '_unused'}; {time.time() - t0:.0f}s)", flush=True)
+    if todo:
+        print(f"downloading {len(todo):,} missing or mismatched thumbnails with {args.workers} workers "
+              f"(e.g. {[s['file_path'] for s in todo[:3]]})", flush=True)
     if not todo:
         print("All thumbnails present and verified.")
         return 0
