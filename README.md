@@ -27,6 +27,7 @@ project2/
 │   ├── generate.py             # fixed-seed noise → sampling → AE decoding
 │   ├── ema.py  config.py  imageio.py
 ├── tools/
+│   ├── download_ffhq_thumbs.py # FFHQ thumbnails from the official Google Drive files, size + MD5 verified
 │   ├── verify_dataset.py  prepare_latents.py  make_fid_stats.py
 │   ├── ae_recon_check.py  eval_fid.py
 │   └── count_params.py         # check parameter count / NFE before training
@@ -80,12 +81,15 @@ uv run python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_
 
 ### If a download fails
 - **FLUX AE 401/403**: register a Hugging Face token with `uv run hf auth login` and run again.
-- **FFHQ metadata JSON ("Incorrect file size")**: Google Drive answers the 255 MB JSON with a virus-scan warning page
-  that NVIDIA's script cannot get past, so `download_data.sh` fetches the JSON with `gdown` and checks its MD5 first.
-  If that still fails, download it in a browser from https://drive.google.com/file/d/16N0RV4fHI6joBuKbQAoG34V_cQk7vxSA,
-  copy it to `data/ffhq/ffhq-dataset-v2.json`, and rerun the script.
-- **FFHQ Google Drive quota**: the script retries up to 5 times, 10 minutes apart. Files already downloaded are skipped,
-  so rerunning `bash scripts/download_data.sh` resumes the download.
+- **Where FFHQ comes from**: the same source as NVIDIA's [download_ffhq.py](https://github.com/NVlabs/ffhq-dataset):
+  the official Google Drive files listed in the official metadata JSON. That script's download loop no longer works
+  with Google Drive (it fails with "Incorrect file size"), so `download_data.sh` fetches the JSON with `gdown` and the
+  thumbnails with `tools/download_ffhq_thumbs.py`. Every file is checked against the size and MD5 in the JSON.
+- **Metadata JSON fails**: download it in a browser from https://drive.google.com/file/d/16N0RV4fHI6joBuKbQAoG34V_cQk7vxSA,
+  copy it to `data/ffhq/ffhq-dataset-v2.json`, and rerun the script (it checks the MD5).
+- **Thumbnails fail or Drive rate-limits**: the downloader pauses and retries, and the script reruns it up to 6 times,
+  10 minutes apart. Verified files are skipped, so rerunning `bash scripts/download_data.sh` resumes. Whatever Google
+  Drive sent instead of a PNG is saved in `data/ffhq/drive_errors/` (`*.txt` has the status and page title).
 - **AE source**: the course-specified [diffusers/FLUX.1-vae](https://huggingface.co/diffusers/FLUX.1-vae), downloaded to `checkpoints/flux-vae/`.
 
 ## Training

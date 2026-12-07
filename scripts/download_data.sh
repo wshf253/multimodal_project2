@@ -10,16 +10,13 @@ uv run hf download diffusers/FLUX.1-vae --local-dir checkpoints/flux-vae
 ls -lh checkpoints/flux-vae
 
 # ---------------------------------------------------------------- 2) FFHQ thumbnails
-# NVIDIA's official script downloads the metadata JSON (~255 MB) and then 70,000 PNGs from Google Drive.
-# Files already present are skipped, so after a failure (e.g. Drive quota) just rerun to resume.
+# Same source as NVIDIA's download_ffhq.py (https://github.com/NVlabs/ffhq-dataset): the official Google Drive
+# files listed in the official metadata JSON. That script's own download loop no longer works with Google Drive,
+# so the JSON is fetched with gdown and the thumbnails with tools/download_ffhq_thumbs.py (size + MD5 verified).
 mkdir -p data/ffhq
-curl -fsSL -o data/ffhq/download_ffhq.py \
-  https://raw.githubusercontent.com/NVlabs/ffhq-dataset/master/download_ffhq.py
 (
   cd data/ffhq
-  # The 255 MB metadata JSON triggers Google Drive's "can't scan for viruses" page, which the official
-  # script cannot get past (it saves the small HTML page and fails with "Incorrect file size").
-  # Fetch the JSON with gdown first; the official script then skips it and downloads the thumbnails.
+  # The 255 MB metadata JSON triggers Google Drive's "can't scan for viruses" page; gdown handles it.
   JSON=ffhq-dataset-v2.json
   JSON_MD5=425ae20f06a4da1d4dc0f46d40ba5fd6
   if [ ! -f "$JSON" ] || ! echo "$JSON_MD5  $JSON" | md5sum -c --status -; then
@@ -34,13 +31,21 @@ curl -fsSL -o data/ffhq/download_ffhq.py \
     fi
   fi
   echo "[download] $JSON OK (MD5 verified)"
-
-  for attempt in 1 2 3 4 5; do
-    if uv run python download_ffhq.py --thumbs --num_threads 16; then break; fi
-    echo "[download] failed (attempt ${attempt}) - retrying in 10 minutes (Ctrl+C to stop)"
-    sleep 600
-  done
 )
 
+# 70,000 thumbnails. Verified files are skipped, so a rerun resumes. Exit code 2 means Google Drive kept
+# refusing requests; wait and retry a few times.
+for attempt in 1 2 3 4 5 6; do
+  status=0
+  uv run python tools/download_ffhq_thumbs.py --ffhq_dir data/ffhq || status=$?
+  if [ "$status" -eq 0 ]; then break; fi
+  if [ "$attempt" -eq 6 ]; then
+    echo "[download] giving up for now; responses Google Drive sent are in data/ffhq/drive_errors/"
+    exit 1
+  fi
+  echo "[download] attempt ${attempt} ended with exit code ${status}; retrying in 10 minutes (Ctrl+C to stop)"
+  sleep 600
+done
+
 # ---------------------------------------------------------------- 3) verify
-uv run python tools/verify_dataset.py --data_root data/ffhq/thumbnails128x128
+uv run python tools/verify_dataset.py --data_root data/ffhq/thumbnails128x128 --full
