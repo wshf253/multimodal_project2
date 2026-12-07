@@ -1,0 +1,8 @@
+.venv/
+data/
+checkpoints/
+cache/
+outputs/
+wandb/
+__pycache__/
+*.pyc

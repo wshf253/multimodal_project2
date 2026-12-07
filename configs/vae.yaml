@@ -1,0 +1,50 @@
+# Model 1: Latent VAE — conv ResNet encoder/decoder, z = 32x4x4 (512차원), 약 38.4M params (상한 50M, enc+dec 합산)
+kind: vae
+model:
+  name: vae
+  in_ch: 16
+  in_res: 16
+  ch: 128
+  ch_mult: [1, 2, 3]       # 16x16 -> 8x8 -> 4x4
+  num_res_blocks: 2
+  attn_resolutions: [4]
+  z_channels: 32
+  dropout: 0.0
+method:
+  beta: 1.0                # 스윕 후보: 0.25 / 0.5 / 1 / 2  (MSE·KL 모두 차원 합 기준)
+  kl_warmup_steps: 10000
+data:
+  latents: cache/latents/train_latents.pt
+  stats: cache/latents/latent_stats.pt
+  flip: true
+ae: checkpoints/flux-vae
+train:
+  batch_size: 256
+  max_steps: 100000
+  lr: 2.0e-4
+  lr_warmup: 1000
+  lr_schedule: cosine
+  lr_min_ratio: 0.1
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  grad_clip: 0             # 0 = 끔. 손실이 차원 '합'이라 grad norm 이 커서 1.0 이면 항상 잘림 (Adam 이라 스케일 영향은 작음)
+  ema_decay: 0.999
+  amp: bf16
+  compile: true
+  seed: 0
+eval:
+  sample_every: 5000
+  n_grid: 64
+  fid_every: 10000
+  fid_num: 10000
+  fid_batch: 2000
+  fid_seed: 1234
+  ref_stats:
+    - cache/fid_stats/ffhq_train60k_clean.npz
+  ckpt_every: 5000
+  snapshot_every: 0
+log:
+  root: runs
+  wandb_project: ffhq-latent-gen
+  wandb_mode: online
+  log_every: 100
