@@ -41,6 +41,7 @@ eval:
   fid_seed: 1234
   ref_stats:
     - cache/fid_stats/ffhq_train60k_clean.npz
+    - cache/fid_stats/ffhq_test10k_clean.npz   # logged only (tools/clean_fid_test.py make-stats)
   ckpt_every: 5000
   snapshot_every: 0
 log:

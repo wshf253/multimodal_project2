@@ -2,9 +2,9 @@
 
 Example:
   python tools/eval_fid.py --folder outputs/flow/fid10k \
-      --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
+      --ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz
 
-* Recompute the final reported numbers with the course-provided evaluation script and check they match.
+* Final reported numbers: tools/clean_fid_test.py eval (clean-fid's own compute_fid vs the test statistics).
 """
 import argparse
 import json

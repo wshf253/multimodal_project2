@@ -3,7 +3,7 @@
 For N training images (default 10,000, random with a fixed seed), compute
   (a) FID of the real training images themselves   -> 'real data' baseline at a sample size of 10k
   (b) FID of cached latent -> normalize -> denormalize -> AE decode  -> rough floor a generative model can reach
-against each reference (training stats, provided test stats).
+against each reference (training stats, test stats from tools/clean_fid_test.py make-stats).
 Note: test images are never used as reconstruction targets (assignment rule). Only training images are reconstructed.
 """
 import argparse
@@ -26,13 +26,19 @@ def main():
     ap.add_argument("--ae", default="checkpoints/flux-vae")
     ap.add_argument("--latents", default="cache/latents/train_latents.pt")
     ap.add_argument("--latent_stats", default="cache/latents/latent_stats.pt")
-    ap.add_argument("--ref_stats", nargs="+", default=["cache/fid_stats/ffhq_train60k_clean.npz"])
+    ap.add_argument("--ref_stats", nargs="+", default=["cache/fid_stats/ffhq_train60k_clean.npz",
+                                                       "cache/fid_stats/ffhq_test10k_clean.npz"])
     ap.add_argument("--n", type=int, default=10_000)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="outputs/ae_recon")
     ap.add_argument("--batch_size", type=int, default=256)
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
+    missing = [r for r in args.ref_stats if not Path(r).is_file()]
+    for r in missing:
+        print(f"[warning] {r} not found; skipping it")
+    args.ref_stats = [r for r in args.ref_stats if r not in missing]
+    assert args.ref_stats, "no reference statistics found; run tools/make_fid_stats.py first"
 
     files = split_files(args.data_root, "train")
     cache = torch.load(args.latents, map_location="cpu")

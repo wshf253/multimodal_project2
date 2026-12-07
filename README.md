@@ -29,11 +29,11 @@ project2/
 ├── tools/
 │   ├── download_ffhq_thumbs.py # FFHQ thumbnails from the official Google Drive files, size + MD5 verified
 │   ├── verify_dataset.py  prepare_latents.py  make_fid_stats.py
+│   ├── clean_fid_test.py       # official FID: clean-fid vs statistics of the 10k test images
 │   ├── ae_recon_check.py  eval_fid.py
 │   └── count_params.py         # check parameter count / NFE before training
 ├── scripts/setup_env.sh  scripts/download_data.sh
 ├── pyproject.toml  uv.lock  .python-version   # uv project (Python 3.12, torch 2.11 + CUDA 12.8)
-├── stats/                      # ← put the course-provided test FID statistics here
 ├── data/  checkpoints/  cache/  runs/  outputs/   # created at run time (git-ignored)
 ```
 
@@ -71,12 +71,13 @@ uv run python tools/prepare_latents.py
 #    → cache/latents/{train_latents.pt, latent_stats.pt, latent_stats.json, preview_recon.png}
 #    In preview_recon.png the top row (originals) and bottom row (reconstructions) should look nearly identical
 
-# 3) FID statistics of the 60k training images (for tuning / checkpoint selection)
-uv run python tools/make_fid_stats.py
-#    → cache/fid_stats/ffhq_train60k_clean.npz
+# 3) FID reference statistics
+uv run python tools/make_fid_stats.py          # 60k training images  → cache/fid_stats/ffhq_train60k_clean.npz
+uv run python tools/clean_fid_test.py make-stats   # 10k test images (60000-69999), built by clean-fid itself
+#    → clean-fid custom stats "ffhq_test10k" + a copy at cache/fid_stats/ffhq_test10k_clean.npz
 
-# 4) AE reconstruction baseline (add the provided test statistics if they are in stats/)
-uv run python tools/ae_recon_check.py --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
+# 4) AE reconstruction baseline (FID against both references)
+uv run python tools/ae_recon_check.py
 ```
 
 ### If a download fails
@@ -128,13 +129,14 @@ done
   - Performance: it/s, GPU memory, cumulative training time
   - Evaluation: sample grids, `fid/<reference stats>`, measured NFE
 - **FID schedule**: every 25k steps for flow and diffusion, every 10k steps for the VAE, using 10,000 images from the EMA model.
-  `best.pt` is chosen by the **first** entry of `eval.ref_stats`, which defaults to the training statistics.
+  `best.pt` is chosen by the **first** entry of `eval.ref_stats`, the training statistics. The test statistics
+  (second entry) are only logged, as `fid/ffhq_test10k_clean`, and skipped with a warning if they don't exist yet.
 
 ## Sampling (submission)
 
 ```bash
 uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow \
-    --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
+    --ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz
 # -> outputs/flow/fid/ (10,000 images, seed 0), outputs/flow/qual/ (20 images, separate seed), sample_meta.json
 
 # Compare samplers without retraining
@@ -157,12 +159,26 @@ Generation goes `x̂ → norm.denormalize → FluxAE.decode → uint8 PNG`.
 
 ## Measuring FID
 
+**Reported numbers** come from clean-fid's own evaluation (`fid.compute_fid`, mode `clean`) with the statistics of
+the 10,000 test images (files 60000–69999) as the reference:
+
+```bash
+uv run python tools/clean_fid_test.py eval --folder outputs/flow/fid
+# -> checks 10,000 × 128x128 RGB PNG, prints the FID, writes outputs/flow/clean_fid_test_fid.json
+```
+
+For tuning and quick checks, `tools/eval_fid.py` reports FID against any number of references in one feature pass:
+
 ```bash
 uv run python tools/eval_fid.py --folder outputs/flow/fid \
-    --ref_stats cache/fid_stats/ffhq_train60k_clean.npz stats/<provided_test_stats>.npz
+    --ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz
 ```
-- Use the **training statistics** for tuning and checkpoint selection; compute the final reported numbers with the
-  **provided test statistics and the provided evaluation script**.
+- Use the **training statistics** for tuning and checkpoint selection. The test statistics are only used to report numbers.
+- The in-training FID, `sample.py --ref_stats` and `eval_fid.py` use the same clean-fid feature extractor and resize, so their
+  test-reference numbers match `clean_fid_test.py eval` on the same images (checked on a 10k-image folder).
+- The test images are read only to compute the reference statistics; they are never used for training.
+- If the environment is rebuilt (`.venv` deleted), `clean_fid_test.py eval` restores clean-fid's copy of the statistics from
+  `cache/fid_stats/ffhq_test10k_clean.npz`.
 - `scipy<1.16` is pinned (scipy 1.15.3 in `uv.lock`): with newer SciPy, clean-fid's `frechet_distance` fails on `sqrtm(disp=False)`.
   (The implementation in `common/fid.py` gives the same values as clean-fid on any SciPy version.)
 
@@ -176,6 +192,6 @@ with NFECounter(model, "flow") as c:             # raises if forward calls > 50
 ```
 
 ## Rule notes
-- Only the training split (00000–59999) is used for training and latent normalization. Test images are never used as training data or reconstruction targets.
+- Only the training split (00000–59999) is used for training and latent normalization. Test images (60000–69999) are used only for the FID reference statistics, never as training data or reconstruction targets.
 - Augmentation is allowed on training images only; horizontally flipped images are encoded and cached separately.
 - The only pretrained weights used are the provided AE and the Inception network for FID.

@@ -43,8 +43,9 @@ eval:
   fid_num: 10000
   fid_batch: 1000
   fid_seed: 1234
-  ref_stats:               # the first entry selects the best checkpoint (training stats recommended)
+  ref_stats:               # the first entry selects the best checkpoint (training stats); others are only logged
     - cache/fid_stats/ffhq_train60k_clean.npz
+    - cache/fid_stats/ffhq_test10k_clean.npz   # logged only (tools/clean_fid_test.py make-stats)
   ckpt_every: 5000
   snapshot_every: 25000
 log:

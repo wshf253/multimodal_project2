@@ -94,7 +94,13 @@ class FIDEvaluator:
     def __init__(self, ref_stats: list[str | Path], device: str = "cuda", batch_size: int = 250, num_workers: int = 8):
         self.device = torch.device(device)
         self.batch_size, self.num_workers = batch_size, num_workers
-        self.refs = {Path(p).stem: load_stats(p) for p in ref_stats}
+        paths = [Path(p) for p in ref_stats]
+        if not paths[0].is_file():
+            raise FileNotFoundError(f"{paths[0]} not found (the first reference selects the best checkpoint)")
+        for p in paths[1:]:
+            if not p.is_file():
+                print(f"[fid] warning: {p} not found; skipping this reference")
+        self.refs = {p.stem: load_stats(p) for p in paths if p.is_file()}
         self._model = None
 
     def _inception(self):
