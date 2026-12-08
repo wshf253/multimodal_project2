@@ -39,6 +39,7 @@ project2/
 │   ├── plot_curves.py          # report: loss / FID / VAE curves and sweep plots (PDF + PNG)
 │   └── report_summary.py       # report: settings-and-results table (markdown + LaTeX)
 ├── scripts/setup_env.sh  scripts/download_data.sh
+├── scripts/train_all.sh  scripts/train_vae_sweep.sh   # several runs in one job (shared: scripts/_jobs.sh)
 ├── pyproject.toml  uv.lock  .python-version   # uv project (Python 3.12, torch 2.11 + CUDA 12.8)
 ├── data/  checkpoints/  cache/  runs/  outputs/   # created at run time (git-ignored)
 ```
@@ -109,15 +110,20 @@ uv run python tools/ae_recon_check.py
 uv run wandb login                                    # once (to skip login, add --set log.wandb_mode=offline)
 uv run python tools/count_params.py configs/*.yaml    # check parameter caps / NFE
 
-# Run concurrently on one GPU (96 GB) — split tmux panes or use nohup
-nohup uv run python train.py --config configs/flow.yaml      > logs_flow.txt 2>&1 &
-nohup uv run python train.py --config configs/diffusion.yaml > logs_diff.txt 2>&1 &
+# One run directly
+uv run python train.py --config configs/flow.yaml
 
-# VAE β sweep (use a different run name for each)
-for b in 0.25 0.5 1 2; do
-  nohup uv run python train.py --config configs/vae.yaml --name vae_b$b --set method.beta=$b > logs_vae_b$b.txt 2>&1 &
-done
+# Several runs at once on one GPU inside a single job (launch through the cluster's job command, e.g. lab-run):
+bash scripts/train_all.sh                  # flow + diffusion + VAE β sweep (0.25 0.5 1 2): 6 runs
+bash scripts/train_all.sh flow diffusion   # a subset (flow, diffusion, vae)
+bash scripts/train_vae_sweep.sh            # only the VAE β sweep; or choose β: train_vae_sweep.sh 0.5 1
 ```
+- The scripts start every run in the background, wait for all of them, and return non-zero if any failed.
+  Each run logs to `logs/<run name>.txt` (appended across restarts).
+- Extra overrides for every run: `TRAIN_SET="log.wandb_mode=offline" bash scripts/train_all.sh`.
+  A different β list for `train_all.sh`: `VAE_BETAS="0.5 1" bash scripts/train_all.sh vae`.
+- **Stopping**: SIGTERM / Ctrl-C (or SIGUSR1) makes each run save `ckpt/latest.pt` at the next step and exit, so a
+  job that hits its time limit loses nothing. Rerun the same command to resume; finished runs exit immediately.
 
 - Outputs go to `runs/<name>/`:
   - `config.yaml`: the exact config used
@@ -126,7 +132,7 @@ done
   - `ckpt/latest.pt`: full state for resuming
   - `ckpt/best.pt`: EMA checkpoint with the best FID
   - `ckpt/ema_*.pt`: periodic EMA snapshots
-- **Resuming is automatic.** Rerunning the same command continues from `latest.pt` and keeps logging to the same WandB run.
+- **Resuming is automatic.** Rerunning the same command (or script) continues from `latest.pt` and keeps logging to the same WandB run.
   Add `--resume none` to start from scratch.
 - **Config overrides**: `--set train.lr=1e-4 model.depth=12 method.sampler=euler`.
 - **What WandB logs**

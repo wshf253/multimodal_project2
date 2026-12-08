@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import signal
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -204,7 +206,23 @@ def main():
     t_last = time.time()
     print(f"[train] {name}: step {step} -> {tc['max_steps']}, batch {tc['batch_size']}, amp={amp}, "
           f"compile={tc.get('compile', False)}")
+    stop = {"sig": None}                             # SIGTERM/SIGINT/SIGUSR1: save latest.pt at the next step, then exit
+
+    def request_stop(signum, _frame):
+        stop["sig"] = signum
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, request_stop)
+
     while step < tc["max_steps"]:
+        if stop["sig"] is not None:
+            train_time += time.time() - t_last
+            atomic_save(ckpt_obj(True), latest)
+            print(f"[stop] {name}: signal {signal.Signals(stop['sig']).name} at step {step}; saved {latest}. "
+                  f"Rerun the same command to resume.", flush=True)
+            if wb is not None:
+                wb.finish(exit_code=1)
+            metrics_f.close()
+            sys.exit(128 + stop["sig"])
         x0 = x_all[sampler.next()]
         with autocast(amp):
             loss, logs = method.loss(train_model, x0, step)
