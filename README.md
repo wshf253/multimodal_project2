@@ -113,7 +113,7 @@ uv run python tools/count_params.py configs/*.yaml    # check parameter caps / N
 # One run directly
 uv run python train.py --config configs/flow.yaml
 
-# Several runs at once on one GPU inside a single job (launch through the cluster's job command, e.g. lab-run):
+# Several runs at once on one GPU (one shell script per group of runs):
 bash scripts/train_all.sh                  # flow + diffusion + VAE β sweep (0.25 0.5 1 2): 6 runs
 bash scripts/train_all.sh flow diffusion   # a subset (flow, diffusion, vae)
 bash scripts/train_vae_sweep.sh            # only the VAE β sweep; or choose β: train_vae_sweep.sh 0.5 1

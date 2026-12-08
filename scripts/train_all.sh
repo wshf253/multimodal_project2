@@ -6,7 +6,6 @@
 #   VAE_BETAS="0.5 1" bash scripts/train_all.sh  # a different β list
 #   TRAIN_SET="log.wandb_mode=offline" bash scripts/train_all.sh   # extra overrides for every run
 #
-# Launch it through the server's job command, e.g.  lab-run bash scripts/train_all.sh
 # The script returns when every run has finished (the VAEs finish hours before the other two).
 # Rerunning it resumes unfinished runs and restarts nothing that is already done.
 cd "$(dirname "$0")/.." || exit 1
