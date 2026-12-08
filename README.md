@@ -9,10 +9,11 @@ This repository contains environment setup, data download, latent caching and FI
 project2/
 ├── train.py                    # shared training script (--config configs/{vae,diffusion,flow}.yaml)
 ├── sample.py                   # checkpoint (EMA) -> submission PNGs (10,000 for FID + 20 qualitative)
-├── configs/{vae,diffusion,flow}.yaml
+├── configs/{hvae,vae,diffusion,flow}.yaml   # hvae = hierarchical VAE (final), vae = single-level baseline
 ├── models/
 │   ├── layers.py               # timestep embedding, ResBlock, self-attention, up/downsampling
 │   ├── vae.py                  # Model 1: LatentVAE (conv encoder/decoder, z=32x4x4)       38.4M
+│   ├── hvae.py                 # Model 1 (final): hierarchical VAE, z = 32x4x4 + 16x8x8   46.4M
 │   ├── unet.py                 # Model 2: U-Net (192/384/384, attn at 16·8·4)             66.1M
 │   └── dit.py                  # Model 3: DiT (patch 2 → 64 tokens, adaLN-Zero, 512x10)   48.3M
 ├── methods/

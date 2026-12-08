@@ -87,6 +87,14 @@ def main():
         "active_units": int((mu.var(0) > 1e-2).sum()),
         "aggregate_posterior_var": {"mean": float(agg.mean()), "min": float(agg.min()), "max": float(agg.max())},
     }
+    if hasattr(model, "z_levels"):                                       # hierarchical VAE: per-level breakdown
+        res["levels"], s = {}, 0
+        for r, c in model.z_levels:
+            n = c * r * r
+            sl = slice(s, s + n)
+            s += n
+            res["levels"][f"{c}x{r}x{r}"] = {"kl_per_image": float(kl_dim[sl].sum()),
+                                             "active_units": int((mu[:, sl].var(0) > 1e-2).sum()), "dims": n}
 
     fid = FIDEvaluator([args.ref_stats], device=str(dev))
     ref = next(iter(fid.refs))
@@ -107,6 +115,8 @@ def main():
     print(f"  std real {res['std']['real']:.2f} / recon {res['std']['recon']:.2f} / prior {res['std']['prior_sample']:.2f}")
     print(f"  KL/image {res['kl_per_image']:.1f} nats, active units {res['active_units']}/{res['z_dims']}, "
           f"aggregate posterior var {res['aggregate_posterior_var']['mean']:.2f} (prior = 1)")
+    for name, lv in res.get("levels", {}).items():
+        print(f"    level {name}: KL {lv['kl_per_image']:.1f} nats, active {lv['active_units']}/{lv['dims']}")
     verdict = ("reconstruction-limited: increase latent capacity (more spatial z) or lower β"
                if f["vae_recon"] > 0.5 * f["prior_sample"] else
                "prior hole: reconstructions are much better than samples; raise β or shrink z")
