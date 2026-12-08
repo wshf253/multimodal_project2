@@ -3,6 +3,7 @@
     python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
         -> outputs/flow/fid/00000.png ... 09999.png    (10,000 images for FID, seed 0)
            outputs/flow/qual/00000.png ... 00019.png   (20 images for qualitative grading, separate seed — no overlap with the FID set)
+           outputs/flow/qual_grid.png                    (the 20 qualitative images as one 4x5 grid, for the report)
            outputs/flow/sample_meta.json                 (sampler, NFE, seeds, parameter count, etc. for the report)
     Try a different sampler:  --set method.sampler=euler method.steps=50
 """
@@ -15,14 +16,10 @@ from pathlib import Path
 
 import torch
 
-from common.ae import FluxAE, LatentNormalizer
-from common.budget import check_param_cap
-from common.config import apply_overrides
+from common.ckpt import load_sampler
 from common.fid import FIDEvaluator
 from common.generate import decode_to_uint8, generate_latents
-from common.imageio import check_png_folder, save_uint8_batch
-from methods import build_method
-from models import build_model
+from common.imageio import check_png_folder, save_grid, save_uint8_batch
 
 
 def main():
@@ -39,31 +36,22 @@ def main():
     ap.add_argument("--no_amp", action="store_true", help="sample in fp32 instead of bf16")
     args = ap.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    torch.backends.cuda.matmul.allow_tf32 = True
-    ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
-    cfg = apply_overrides(ck["cfg"], args.set)
-    kind = ck["kind"]
-    model = build_model(cfg["model"])
-    model.load_state_dict(ck["ema"])
-    model = model.to(device).eval()
-    n_params = check_param_cap(model, kind)
-    method = build_method(kind, cfg["method"])
-    normalizer = LatentNormalizer.load(cfg["data"]["stats"])
-    ae = FluxAE(cfg["ae"], device=device)
-    amp = not args.no_amp and device.type == "cuda"
+    S = load_sampler(args.ckpt, args.set, amp=not args.no_amp)
+    device, model, method, amp = S.device, S.model, S.method, S.amp
 
     out = Path(args.out)
-    meta = {"ckpt": str(args.ckpt), "ckpt_step": ck["step"], "kind": kind, "n_params": n_params,
+    meta = {"ckpt": str(args.ckpt), "ckpt_step": S.step, "kind": S.kind, "n_params": S.n_params,
             "method": method.describe(), "amp_bf16": amp, "sets": {}}
     for sub, n, seed in [("fid", args.n, args.seed), ("qual", args.qual_n, args.qual_seed)]:
         if n <= 0:
             continue
         t0 = time.time()
         x, nfe = generate_latents(method, model, n, seed=seed, batch_size=args.batch_size, device=device, amp=amp)
-        imgs = decode_to_uint8(ae, normalizer, x)
+        imgs = decode_to_uint8(S.ae, S.normalizer, x)
         save_uint8_batch(imgs, out / sub, start_idx=0)
         check_png_folder(out / sub, expected=n)
+        if sub == "qual":
+            save_grid(imgs, out / "qual_grid.png", nrow=5)          # outside qual/: that folder holds only the 20 PNGs
         meta["sets"][sub] = {"n": n, "seed": seed, "nfe_per_image": nfe, "seconds": time.time() - t0}
         print(f"[{sub}] saved {n} images, NFE {nfe}, {time.time() - t0:.1f}s -> {out / sub}")
         if sub == "fid" and args.ref_stats:

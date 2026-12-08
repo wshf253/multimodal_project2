@@ -22,6 +22,7 @@ project2/
 ├── common/
 │   ├── data.py                 # fixed split (train 00000-59999 / test 60000-69999)
 │   ├── ae.py                   # FluxAE (encode/decode), LatentNormalizer
+│   ├── ckpt.py                 # checkpoint (EMA) -> model + sampler, shared by sample.py and report tools
 │   ├── fid.py                  # clean-fid features + Fréchet distance, in-memory FID during training
 │   ├── budget.py               # parameter caps / NFE counter
 │   ├── generate.py             # fixed-seed noise → sampling → AE decoding
@@ -31,7 +32,12 @@ project2/
 │   ├── verify_dataset.py  prepare_latents.py  make_fid_stats.py
 │   ├── clean_fid_test.py       # official FID: clean-fid vs statistics of the 10k test images
 │   ├── ae_recon_check.py  eval_fid.py
-│   └── count_params.py         # check parameter count / NFE before training
+│   ├── count_params.py         # check parameter count / NFE before training
+│   ├── interpolate.py          # report: 8x10 interpolation grid per model
+│   ├── nearest_neighbors.py    # report: generated samples beside their nearest training images
+│   ├── sampler_sweep.py        # report: FID vs sampler / NFE (diffusion, flow)
+│   ├── plot_curves.py          # report: loss / FID / VAE curves and sweep plots (PDF + PNG)
+│   └── report_summary.py       # report: settings-and-results table (markdown + LaTeX)
 ├── scripts/setup_env.sh  scripts/download_data.sh
 ├── pyproject.toml  uv.lock  .python-version   # uv project (Python 3.12, torch 2.11 + CUDA 12.8)
 ├── data/  checkpoints/  cache/  runs/  outputs/   # created at run time (git-ignored)
@@ -137,7 +143,8 @@ done
 ```bash
 uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow \
     --ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz
-# -> outputs/flow/fid/ (10,000 images, seed 0), outputs/flow/qual/ (20 images, separate seed), sample_meta.json
+# -> outputs/flow/fid/ (10,000 images, seed 0), outputs/flow/qual/ (20 images, separate seed), sample_meta.json,
+#    outputs/flow/qual_grid.png (the 20 qualitative images as a 4x5 grid for the report; kept outside qual/)
 
 # Compare samplers without retraining
 uv run python sample.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion_dpm --set method.sampler=dpmpp_2m
@@ -145,6 +152,41 @@ uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow_euler50
 ```
 - Every sampler is deterministic given its initial noise. The same seed gives the same images regardless of batch size.
 - NFE is counted from actual forward calls; exceeding the budget (50) raises an error.
+
+## Report figures and analysis
+
+Run these after `sample.py` has produced `outputs/<model>/` for each model (names below assume `outputs/vae`,
+`outputs/diffusion`, `outputs/flow`). Outputs under `report/figs/` and `report/summary.*` are git-ignored.
+
+```bash
+# 8x10 interpolation grid per model -> outputs/<model>/interp_8x10.png (+ _meta.json with how it was made)
+for m in vae diffusion flow; do uv run python tools/interpolate.py --ckpt runs/$m/ckpt/best.pt --out outputs/$m; done
+
+# nearest training images -> outputs/<model>/nn_{inception,pixel}.png, nn_*_closest.png, nn_*.json
+uv run python tools/nearest_neighbors.py --samples outputs/vae/qual outputs/diffusion/qual outputs/flow/qual
+
+# FID vs NFE for each sampler (10k images per setting; minutes each) -> outputs/<model>/sampler_sweep.json
+uv run python tools/sampler_sweep.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion
+uv run python tools/sampler_sweep.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+
+# curves from metrics.jsonl (the same numbers WandB shows) + sweep plots -> report/figs/*.pdf|png
+uv run python tools/plot_curves.py --runs runs/vae_b* runs/diffusion runs/flow \
+    --sweep outputs/diffusion/sampler_sweep.json outputs/flow/sampler_sweep.json
+
+# settings-and-results table -> report/summary.{md,tex,json}
+uv run python tools/report_summary.py --runs runs/vae_b1 runs/diffusion runs/flow
+```
+- **Interpolation**: each row slerps between two fixed-seed draws of the model's input noise (VAE prior z; initial
+  noise latent for diffusion and flow) over 10 evenly spaced α, then runs the model's normal deterministic sampler.
+  `--mode lerp` gives the linear version for comparison. The `how` field of the meta file is a ready description.
+- **Nearest neighbors**: the first 8 qualitative images (no picking), searched over all 60k training images in both
+  orientations (training used flips; mirrored matches are marked `(m)`). `*_closest.png` shows the 8 of the 10k
+  FID images that are closest to any training image, and the JSON compares the generated images' distances with
+  training images' leave-one-out distances, which is the memorization check for the report.
+- **Sampler sweep**: all settings share the same initial noise. Pick by the training-stats FID (first column); the
+  test-stats FID is only reported.
+- **Report sizes**: the first nearest-neighbor run caches the training images and their Inception features in
+  `cache/nn/` (about 3.5 GB) so later runs take seconds.
 
 ## Using the latents (reference)
 

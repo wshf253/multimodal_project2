@@ -1,7 +1,7 @@
 """FID utilities based on clean-fid (for development / checkpoint selection).
 
 * Features come from clean-fid's standard Inception-v3 ('clean' mode), unchanged.
-* Recompute the final reported FID with the course-provided evaluation script and test statistics.
+* Final reported FID: tools/clean_fid_test.py (clean-fid's own compute_fid against the test-split statistics).
 * For checkpoint selection / hyperparameter tuning, prefer statistics of the training images (make_fid_stats.py).
 """
 from __future__ import annotations
@@ -88,6 +88,28 @@ class _ArrayResizeDataset(torch.utils.data.Dataset):
         return torch.from_numpy(np.ascontiguousarray(img.transpose(2, 0, 1)))
 
 
+_INCEPTION = {}
+
+
+def inception_model(device):
+    """clean-fid's standard Inception-v3 feature extractor, loaded once per device."""
+    device = torch.device(device)
+    if device not in _INCEPTION:
+        from cleanfid import fid
+        _INCEPTION[device] = fid.build_feature_extractor("clean", device=device, use_dataparallel=False)
+    return _INCEPTION[device]
+
+
+@torch.no_grad()
+def inception_features(imgs_uint8: torch.Tensor, device="cuda", batch_size: int = 250, num_workers: int = 8) -> np.ndarray:
+    """uint8 [N,3,H,W] -> Inception pool3 features [N,2048], same preprocessing as clean-fid on saved PNGs."""
+    arr = imgs_uint8.permute(0, 2, 3, 1).contiguous().cpu().numpy()
+    loader = torch.utils.data.DataLoader(_ArrayResizeDataset(arr), batch_size=batch_size,
+                                         shuffle=False, num_workers=num_workers)
+    model = inception_model(device)
+    return np.concatenate([model(b.to(device)).detach().cpu().numpy() for b in loader])
+
+
 class FIDEvaluator:
     """Load the Inception model and reference statistics once, then compute FID of uint8 image tensors."""
 
@@ -101,22 +123,9 @@ class FIDEvaluator:
             if not p.is_file():
                 print(f"[fid] warning: {p} not found; skipping this reference")
         self.refs = {p.stem: load_stats(p) for p in paths if p.is_file()}
-        self._model = None
 
-    def _inception(self):
-        if self._model is None:
-            from cleanfid import fid
-            self._model = fid.build_feature_extractor("clean", device=self.device, use_dataparallel=False)
-        return self._model
-
-    @torch.no_grad()
     def features(self, imgs_uint8: torch.Tensor) -> np.ndarray:
-        arr = imgs_uint8.permute(0, 2, 3, 1).contiguous().cpu().numpy()
-        loader = torch.utils.data.DataLoader(_ArrayResizeDataset(arr), batch_size=self.batch_size,
-                                             shuffle=False, num_workers=self.num_workers)
-        model = self._inception()
-        feats = [model(b.to(self.device)).detach().cpu().numpy() for b in loader]
-        return np.concatenate(feats)
+        return inception_features(imgs_uint8, self.device, self.batch_size, self.num_workers)
 
     def __call__(self, imgs_uint8: torch.Tensor) -> dict[str, float]:
         mu, sigma = stats_from_features(self.features(imgs_uint8))

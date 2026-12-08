@@ -21,6 +21,7 @@ dependencies = [
     "pyyaml",
     "wandb",
     "gdown>=6.5.2",                # fetches the FFHQ metadata JSON past Google Drive's large-file warning page
+    "matplotlib>=3.8",
 ]
 
 [tool.uv]

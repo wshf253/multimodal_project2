@@ -6,3 +6,5 @@ outputs/
 wandb/
 __pycache__/
 *.pyc
+report/figs/
+report/summary.*
