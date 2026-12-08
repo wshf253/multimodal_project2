@@ -87,14 +87,22 @@ def main():
         "active_units": int((mu.var(0) > 1e-2).sum()),
         "aggregate_posterior_var": {"mean": float(agg.mean()), "min": float(agg.min()), "max": float(agg.max())},
     }
-    if hasattr(model, "z_levels"):                                       # hierarchical VAE: per-level breakdown
+    levels = None                                                        # hierarchical VAEs: per-level breakdown
+    if hasattr(model, "z_levels"):                                       # independent levels (hvae)
+        levels = [(f"{c}x{r}x{r}", c * r * r) for r, c in model.z_levels]
+    elif hasattr(getattr(model, "decoder", None), "eps_shapes"):         # top-down blocks (tdvae), grouped by resolution
+        groups: dict[str, int] = {}
+        for c, r, _ in model.decoder.eps_shapes:
+            key = f"{r}x{r} ({sum(1 for _, rr, _ in model.decoder.eps_shapes if rr == r)} blocks x {c} ch)"
+            groups[key] = groups.get(key, 0) + c * r * r
+        levels = list(groups.items())
+    if levels:
         res["levels"], s = {}, 0
-        for r, c in model.z_levels:
-            n = c * r * r
+        for name, n in levels:
             sl = slice(s, s + n)
             s += n
-            res["levels"][f"{c}x{r}x{r}"] = {"kl_per_image": float(kl_dim[sl].sum()),
-                                             "active_units": int((mu[:, sl].var(0) > 1e-2).sum()), "dims": n}
+            res["levels"][name] = {"kl_per_image": float(kl_dim[sl].sum()),
+                                   "active_units": int((mu[:, sl].var(0) > 1e-2).sum()), "dims": n}
 
     fid = FIDEvaluator([args.ref_stats], device=str(dev))
     ref = next(iter(fid.refs))

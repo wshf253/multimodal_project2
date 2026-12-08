@@ -203,6 +203,7 @@ def main():
     sampler = GPUBatchSampler(len(x_all), tc["batch_size"], device, seed=tc["seed"] + step)
     model.train()
     acc, n_acc = {}, 0
+    skipped = 0
     t_last = time.time()
     print(f"[train] {name}: step {step} -> {tc['max_steps']}, batch {tc['batch_size']}, amp={amp}, "
           f"compile={tc.get('compile', False)}")
@@ -230,7 +231,12 @@ def main():
         loss.backward()
         clip = tc.get("grad_clip", 1.0) or float("inf")         # 0 = no clipping, only log the norm
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
-        opt.step()
+        if tc.get("skip_nonfinite") and not torch.isfinite(gn):   # optional: drop a NaN/inf update (one sync per step)
+            skipped += 1
+            opt.zero_grad(set_to_none=True)
+            gn = torch.zeros_like(gn)
+        else:
+            opt.step()
         sched.step()
         ema.update(model, step)
         step += 1
@@ -249,6 +255,8 @@ def main():
             d.update({"train/lr": sched.get_last_lr()[0], "train/epoch": step * tc["batch_size"] / len(x_all),
                       "train/ema_decay": ema.current_decay(step), "perf/it_per_s": n_acc / dt,
                       "perf/train_hours": train_time / 3600})
+            if tc.get("skip_nonfinite"):
+                d["train/skipped_updates"] = skipped
             if device.type == "cuda":
                 d["perf/gpu_mem_gb"] = torch.cuda.max_memory_allocated() / 1e9
             log(d)
