@@ -35,8 +35,11 @@ def generate_latents(method, model, n: int, seed: int, batch_size: int = 1000, d
 
 
 @torch.no_grad()
-def decode_to_uint8(ae, normalizer, x: torch.Tensor, batch_size: int = 500) -> torch.Tensor:
-    """Normalized latents -> denormalize -> FLUX AE decode -> uint8 [n,3,128,128] (CPU)"""
+def decode_to_uint8(ae, normalizer, x: torch.Tensor, batch_size: int = 100) -> torch.Tensor:
+    """Normalized latents -> denormalize -> FLUX AE decode -> uint8 [n,3,128,128] (CPU)
+
+    The AE decoder's activations at 128x128 dominate peak GPU memory (it grows linearly with batch_size),
+    so keep this small when several runs share one GPU; throughput barely changes."""
     outs = []
     for s in range(0, len(x), batch_size):
         h = normalizer.denormalize(x[s:s + batch_size].to(ae.device))

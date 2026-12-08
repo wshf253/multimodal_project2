@@ -166,7 +166,7 @@ def main():
 
     def eval_samples():
         x, _ = generate_latents(method, ema.model, len(grid_noise), seed=0, noise=grid_noise, device=device, amp=amp)
-        imgs = decode_to_uint8(ae(), normalizer, x)
+        imgs = decode_to_uint8(ae(), normalizer, x, batch_size=ec.get("decode_batch", 100))
         path = run_dir / "samples" / f"step_{step:07d}.png"
         save_grid(imgs, path, nrow=8)
         d = {"samples/latent_std": x.std().item()}
@@ -179,8 +179,10 @@ def main():
         t0 = time.time()
         x, nfe = generate_latents(method, ema.model, ec["fid_num"], seed=ec.get("fid_seed", 1234),
                                   batch_size=ec.get("fid_batch", 1000), device=device, amp=amp)
-        imgs = decode_to_uint8(ae(), normalizer, x)
+        imgs = decode_to_uint8(ae(), normalizer, x, batch_size=ec.get("decode_batch", 100))
         scores = fid_eval()(imgs)
+        del x, imgs
+        torch.cuda.empty_cache()                                    # hand eval memory back to runs sharing the GPU
         d = {f"fid/{k}": v for k, v in scores.items()}
         d.update({"fid/nfe": nfe, "fid/eval_minutes": (time.time() - t0) / 60})
         log(d)
