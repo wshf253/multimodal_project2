@@ -1,0 +1,56 @@
+# Model 1 (final): top-down hierarchical latent VAE, "wide16" variant of configs/tdvae.yaml, ~43.2M params.
+# Changes vs tdvae.yaml: 256 channels at 16x16 (ch_mult [2,2,3], 2 ResBlocks per resolution), 6 latent blocks at
+# 16x16 instead of 3, 4 (not 6) at 4x4, and beta 0.2. Selected by prior-sample FID among
+# tdvae (b 0.1/0.3/1), deep16 (b 0.3) and wide16 (b 0.1/0.2/0.3): the decoder's width at 16x16 limited it, not z size.
+# Same objective and sampler as tdvae.yaml: eps ~ N(0, I) -> one decoder pass (NFE 1).
+kind: vae
+model:
+  name: tdvae
+  in_ch: 16
+  in_res: 16
+  ch: 128
+  ch_mult: [2, 2, 3]       # 256/256/384 channels at 16x16 -> 8x8 -> 4x4
+  num_res_blocks: 2        # encoder ResBlocks per resolution
+  attn_resolutions: [8, 4]
+  latent_blocks: [[4, 4, 16], [8, 6, 8], [16, 6, 4]]   # [resolution, latent blocks, channels per block]
+  dropout: 0.0
+method:
+  beta: 0.2                # MSE and KL both summed over dimensions (KL over all levels)
+  kl_warmup_steps: 10000
+data:
+  latents: cache/latents/train_latents.pt
+  stats: cache/latents/latent_stats.pt
+  flip: true
+ae: checkpoints/flux-vae
+train:
+  batch_size: 256
+  max_steps: 200000
+  lr: 2.0e-4
+  lr_warmup: 1000
+  lr_schedule: cosine
+  lr_min_ratio: 0.1
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  skip_nonfinite: true     # skip the rare NaN/inf update instead of corrupting the weights
+  grad_clip: 0             # 0 = off. The loss is summed over dims, so grad norms are large and 1.0 would always clip (little effect with Adam)
+  ema_decay: 0.999
+  amp: bf16
+  compile: true
+  seed: 0
+eval:
+  sample_every: 5000
+  n_grid: 64
+  fid_every: 10000
+  fid_num: 10000
+  fid_batch: 2000
+  fid_seed: 1234
+  ref_stats:
+    - cache/fid_stats/ffhq_train60k_clean.npz
+    - cache/fid_stats/ffhq_test10k_clean.npz   # logged only (tools/clean_fid_test.py make-stats)
+  ckpt_every: 5000
+  snapshot_every: 0
+log:
+  root: runs
+  wandb_project: ffhq-latent-gen
+  wandb_mode: online
+  log_every: 100
