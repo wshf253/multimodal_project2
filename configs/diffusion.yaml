@@ -16,8 +16,9 @@ method:
   prediction: v            # eps | v | x0
   loss_weighting: min_snr  # none | min_snr
   min_snr_gamma: 5.0
-  sampler: ddim            # ddim (η=0) | dpmpp_2m
-  steps: 50                # NFE = steps
+  sampler: ddim            # ddim (η=0) | dpmpp_2m | dpmpp_3m
+  steps: 50                # NFE = steps (logsnr/karras spacing drop repeated timesteps, so NFE <= steps)
+  spacing: trailing        # trailing (uniform in t) | logsnr (uniform in log-SNR between t_max and t_min) | karras
 data:
   latents: cache/latents/train_latents.pt
   stats: cache/latents/latent_stats.pt

@@ -39,7 +39,7 @@ def collect(run: Path, outputs_root: Path) -> dict:
         "run": run.name, "kind": best["kind"],
         "network": {k: v for k, v in mc.items()},
         "params_M": best["n_params"] / 1e6,
-        "objective": {k: v for k, v in m.items() if k not in ("sampler", "steps", "nfe", "eta", "timestep_spacing")},
+        "objective": {k: v for k, v in m.items() if k not in ("sampler", "steps", "nfe", "eta", "timestep_spacing", "t_range")},
         "optimizer": f"AdamW (β={tuple(tc['betas'])}, wd={tc['weight_decay']})",
         "lr": f"{tc['lr']:g}, {tc['lr_warmup']} warmup, {tc['lr_schedule']}",
         "batch_size": tc["batch_size"], "max_steps": tc["max_steps"],

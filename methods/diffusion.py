@@ -1,8 +1,11 @@
-"""Discrete-time DDPM training + DDIM / DPM-Solver++(2M) sampling.
+"""Discrete-time DDPM training + DDIM / DPM-Solver++(2M, 3M) sampling.
 
     x_t = sqrt(ᾱ_t) x0 + sqrt(1-ᾱ_t) ε,   t ∈ {0..T-1}
     prediction: 'eps' (assignment's base formula) | 'v' (v = sqrt(ᾱ)ε - sqrt(1-ᾱ)x0) | 'x0'
     loss_weighting: 'none' | 'min_snr' (Hang et al. 2023, γ=5)
+    spacing (sampling timesteps): 'trailing' (uniform in t, starts at T-1) | 'logsnr' (uniform in λ = log(α/σ),
+        the DPM-Solver default) | 'karras' (σ^(1/ρ) uniform, ρ=7, Karras et al. 2022); the last two run from
+        t_max (default T-1) down to t_min and are rounded to the trained integer timesteps (duplicates dropped, so NFE ≤ steps)
 """
 from __future__ import annotations
 
@@ -33,17 +36,19 @@ class DiffusionMethod(Method):
 
     def __init__(self, T: int = 1000, schedule: str = "cosine", prediction: str = "v",
                  loss_weighting: str = "min_snr", min_snr_gamma: float = 5.0,
-                 sampler: str = "ddim", steps: int = 50):
-        assert prediction in ("eps", "v", "x0") and sampler in ("ddim", "dpmpp_2m")
+                 sampler: str = "ddim", steps: int = 50, spacing: str = "trailing", t_min: int = 0, t_max: int = -1):
+        assert prediction in ("eps", "v", "x0") and sampler in ("ddim", "dpmpp_2m", "dpmpp_3m")
+        assert spacing in ("trailing", "logsnr", "karras")
         self.T, self.schedule, self.prediction = T, schedule, prediction
         self.loss_weighting, self.gamma = loss_weighting, min_snr_gamma
-        self.sampler, self.steps = sampler, steps
+        self.sampler, self.steps, self.spacing, self.t_min = sampler, steps, spacing, int(t_min)
+        self.t_max = T - 1 if int(t_max) < 0 else int(t_max)
         self.ac64 = make_alphas_cumprod(schedule, T)              # float64, CPU
         self._ac = {}
 
     @property
     def nfe(self):
-        return self.steps
+        return len(self.timesteps())
 
     def ac(self, device):
         if device not in self._ac:
@@ -74,8 +79,22 @@ class DiffusionMethod(Method):
 
     # ------------------------------------------------------------------ sampling
     def timesteps(self):
-        """'trailing' spacing: starts at T-1 (e.g. 50 steps -> 999, 979, ..., 19)"""
-        return (np.round(np.arange(self.T, 0, -self.T / self.steps)) - 1).astype(np.int64)
+        """Descending integer timesteps, one model call each.
+        'trailing': starts at T-1 (e.g. 50 steps -> 999, 979, ..., 19)."""
+        if self.spacing == "trailing":
+            return (np.round(np.arange(self.T, 0, -self.T / self.steps)) - 1).astype(np.int64)
+        ab = self.ac64.numpy()
+        lam = 0.5 * np.log(ab / (1 - ab))                                   # decreasing in t
+        lo, hi = lam[self.t_max], lam[self.t_min]
+        if self.spacing == "logsnr":
+            targets = np.linspace(lo, hi, self.steps)
+        else:                                                               # karras: σ = exp(-λ), ρ = 7
+            rho = 7.0
+            s_max, s_min = np.exp(-lo) ** (1 / rho), np.exp(-hi) ** (1 / rho)
+            targets = -rho * np.log(np.linspace(s_max, s_min, self.steps))
+        ts = np.array([int(np.argmin(np.abs(lam - v))) for v in targets], dtype=np.int64)
+        _, first = np.unique(ts, return_index=True)
+        return ts[np.sort(first)]                                           # keeps the descending order
 
     def _pred_x0_eps(self, model, x, t: int, amp: bool):
         ab = self.ac(x.device)[t]
@@ -99,33 +118,44 @@ class DiffusionMethod(Method):
 
     @torch.no_grad()
     def sample(self, model, noise, amp: bool = True):
+        """DDIM (η=0) == DPM-Solver++(1). Multistep DPM-Solver++ (Lu et al. 2022) in data (x0) prediction:
+        the order ramps up over the first steps, and the last step to ᾱ=1 (clean data) is first order."""
         ts = self.timesteps()
         ac = self.ac(noise.device)
+        lam = lambda ab: 0.5 * torch.log(ab / (1 - ab))                   # λ = log(α/σ)
+        max_order = {"ddim": 1, "dpmpp_2m": 2, "dpmpp_3m": 3}[self.sampler]
         x = noise
-        x0_prev, h_prev = None, None
+        hist_x0, hist_lam = [], []                                        # newest last
         for i, t in enumerate(ts):
             x0, eps = self._pred_x0_eps(model, x, int(t), amp)
             ab_s = ac[t]
-            ab_t = ac[ts[i + 1]] if i + 1 < len(ts) else torch.tensor(1.0, device=x.device)
             last = i + 1 == len(ts)
-            if self.sampler == "ddim" or i == 0 or last:
-                # DDIM (eta=0) == first-order DPM-Solver++; the last step goes to ᾱ=1 (clean data)
+            ab_t = torch.tensor(1.0, device=x.device) if last else ac[ts[i + 1]]
+            hist_x0, hist_lam = (hist_x0 + [x0])[-3:], (hist_lam + [lam(ab_s)])[-3:]
+            order = 1 if last else min(max_order, len(hist_x0))
+            if order == 1:
                 x = ab_t.sqrt() * x0 + (1 - ab_t).sqrt() * eps
+                continue
+            h = lam(ab_t) - hist_lam[-1]
+            a_t, ratio = ab_t.sqrt(), ((1 - ab_t) / (1 - ab_s)).sqrt()
+            m0, m1 = hist_x0[-1], hist_x0[-2]
+            r0 = (hist_lam[-1] - hist_lam[-2]) / h
+            d1_0 = (m0 - m1) / r0
+            if order == 2:
+                x = ratio * x - a_t * torch.expm1(-h) * (m0 + 0.5 * d1_0)
             else:
-                lam = lambda ab: 0.5 * torch.log(ab / (1 - ab))       # λ = log(α/σ)
-                h = lam(ab_t) - lam(ab_s)
-                r = h_prev / h
-                d = (1 + 1 / (2 * r)) * x0 - (1 / (2 * r)) * x0_prev
-                x = ((1 - ab_t) / (1 - ab_s)).sqrt() * x - ab_t.sqrt() * torch.expm1(-h) * d
-            if not last:
-                lam_s = 0.5 * torch.log(ab_s / (1 - ab_s))
-                lam_t = 0.5 * torch.log(ab_t / (1 - ab_t))
-                h_prev = lam_t - lam_s
-            x0_prev = x0
+                m2 = hist_x0[-3]
+                r1 = (hist_lam[-2] - hist_lam[-3]) / h
+                d1_1 = (m1 - m2) / r1
+                d1 = d1_0 + r0 / (r0 + r1) * (d1_0 - d1_1)
+                d2 = (d1_0 - d1_1) / (r0 + r1)
+                x = (ratio * x - a_t * torch.expm1(-h) * m0 + a_t * (torch.expm1(-h) / h + 1) * d1
+                     - a_t * ((torch.expm1(-h) + h) / h ** 2 - 0.5) * d2)
         return x
 
     def describe(self):
         return {"method": "diffusion", "T": self.T, "schedule": self.schedule, "prediction": self.prediction,
                 "loss_weighting": self.loss_weighting, "min_snr_gamma": self.gamma,
-                "sampler": self.sampler, "eta": 0.0, "steps": self.steps, "timestep_spacing": "trailing",
+                "sampler": self.sampler, "eta": 0.0, "steps": self.steps, "timestep_spacing": self.spacing,
+                "t_range": [self.t_max, self.t_min] if self.spacing != "trailing" else None,
                 "nfe": self.nfe}
