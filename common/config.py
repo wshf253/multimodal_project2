@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import yaml
@@ -10,6 +11,17 @@ import yaml
 def load_config(path: str | Path, overrides: list[str] | None = None) -> dict:
     cfg = yaml.safe_load(Path(path).read_text())
     return apply_overrides(cfg, overrides or [])
+
+
+_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
+def parse_value(raw: str):
+    """YAML value, except that '1e-4'-style numbers (strings to YAML 1.1 without a '.') become floats."""
+    value = yaml.safe_load(raw)
+    if isinstance(value, str) and _NUMBER.fullmatch(value.strip()):
+        return float(value)
+    return value
 
 
 def apply_overrides(cfg: dict, overrides: list[str]) -> dict:
@@ -24,7 +36,7 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> dict:
             node = node.setdefault(k, {})
         if leaf not in node:
             print(f"[config] warning: adding new key '{key}' (check for typos)")
-        node[leaf] = yaml.safe_load(raw)
+        node[leaf] = parse_value(raw)
     return cfg
 
 
