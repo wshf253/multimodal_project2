@@ -5,6 +5,8 @@ Structure
     top-down decoder    learned 4x4 state h -> latent blocks at 4x4, then 8x8, then 16x16 (upsampling between)
     latent block l      prior     z_l = mu_p(h) + sigma_p(h) * eps_l          (conditional prior p(z_l | z_<l))
                         posterior q(eps_l | x, eps_<l) = N(m_l, v_l) from [h, f_r]   (training only)
+                        posterior="x_only": N(m_l, v_l) from f_r alone, so q(eps | x) is ONE diagonal
+                        Gaussian whose means / log-variances are computed from x only (no sampled eps_<l)
                         h <- ResBlock(h + W z_l)
 
 The latent code is eps = (eps_1, ..., eps_L), so the assignment's formulation holds exactly:
@@ -31,11 +33,14 @@ def _head(in_ch: int, out_ch: int, mid: int) -> nn.Sequential:
 
 
 class LatentBlock(nn.Module):
-    def __init__(self, ch: int, feat_ch: int, z_ch: int, dropout: float):
+    def __init__(self, ch: int, feat_ch: int, z_ch: int, dropout: float, posterior: str = "topdown"):
         super().__init__()
+        assert posterior in ("topdown", "x_only"), posterior
+        self.x_only = posterior == "x_only"
         mid = max(32, ch // 4 // 32 * 32)                      # multiple of 32 (GroupNorm)
         self.prior = _head(ch, 2 * z_ch, mid)                   # zero init -> prior starts as N(0, I) in z
-        self.post = _head(ch + feat_ch, 2 * z_ch, mid)          # zero init -> posterior starts as N(0, I) in eps
+        # zero init -> posterior starts as N(0, I) in eps; x_only: from encoder features of x alone
+        self.post = _head(feat_ch if self.x_only else ch + feat_ch, 2 * z_ch, mid)
         self.z_proj = nn.Conv2d(z_ch, ch, 1)
         self.res = ResBlock(ch, ch, dropout=dropout)
 
@@ -44,7 +49,7 @@ class LatentBlock(nn.Module):
         log_sp = log_sp.clamp(-7.0, 3.0)
         post = None
         if feat is not None:                                    # training / encoding: posterior over eps
-            m, logv = self.post(torch.cat([h, feat], 1)).float().chunk(2, dim=1)
+            m, logv = self.post(feat if self.x_only else torch.cat([h, feat], 1)).float().chunk(2, dim=1)
             logv = logv.clamp(-30.0, 20.0)
             eps = m + torch.exp(0.5 * logv) * torch.randn_like(m) if sample else m
             post = (m, logv)
@@ -56,7 +61,8 @@ class LatentBlock(nn.Module):
 class TopDownDecoder(nn.Module):
     """One module, so one generation = one forward call = one NFE."""
 
-    def __init__(self, in_ch, chs, ress, feat_chs, latent_blocks, attn_resolutions, dropout, head_dim):
+    def __init__(self, in_ch, chs, ress, feat_chs, latent_blocks, attn_resolutions, dropout, head_dim,
+                 posterior="topdown"):
         super().__init__()
         top = len(ress) - 1
         self.ress, self.top = ress, top
@@ -68,7 +74,7 @@ class TopDownDecoder(nn.Module):
             r, ch = ress[i], chs[i]
             n, zc = nblocks.get(r, (0, 0))
             stage = nn.ModuleDict({
-                "blocks": nn.ModuleList([LatentBlock(ch, feat_chs[i], zc, dropout) for _ in range(n)]),
+                "blocks": nn.ModuleList([LatentBlock(ch, feat_chs[i], zc, dropout, posterior) for _ in range(n)]),
                 "extra": ResBlock(ch, ch, dropout=dropout) if n == 0 else nn.Identity(),
                 "attn": AttnBlock(ch, head_dim) if r in attn_resolutions else nn.Identity(),
                 "up": Upsample(ch, chs[i - 1]) if i > 0 else nn.Identity(),
@@ -109,8 +115,9 @@ class TopDownDecoder(nn.Module):
 class TopDownLatentVAE(nn.Module):
     def __init__(self, in_ch: int = 16, in_res: int = 16, ch: int = 128, ch_mult=(1, 2, 3), num_res_blocks: int = 2,
                  attn_resolutions=(8, 4), latent_blocks=((4, 4, 16), (8, 4, 8), (16, 2, 4)), dropout: float = 0.0,
-                 head_dim: int = 64):
-        """latent_blocks: [resolution, number of latent blocks, latent channels per block]"""
+                 head_dim: int = 64, posterior: str = "topdown"):
+        """latent_blocks: [resolution, number of latent blocks, latent channels per block]
+        posterior: 'topdown' (q(eps_l | x, eps_<l), ladder/VDVAE) | 'x_only' (one diagonal Gaussian q(eps | x))"""
         super().__init__()
         chs = [ch * m for m in ch_mult]
         ress = [in_res >> i for i in range(len(chs))]           # e.g. [16, 8, 4]
@@ -131,7 +138,8 @@ class TopDownLatentVAE(nn.Module):
                                            "down": Downsample(cur, chs[i + 1]) if i + 1 < len(chs) else nn.Identity()}))
             cur = chs[i + 1] if i + 1 < len(chs) else cur
         self.ress = ress
-        self.decoder = TopDownDecoder(in_ch, chs, ress, chs, latent_blocks, attn_resolutions, dropout, head_dim)
+        self.decoder = TopDownDecoder(in_ch, chs, ress, chs, latent_blocks, attn_resolutions, dropout, head_dim,
+                                      posterior)
         self.z_shape = (sum(c * r * r for c, r, _ in self.decoder.eps_shapes),)
 
     def features(self, x) -> dict[int, torch.Tensor]:
@@ -143,7 +151,7 @@ class TopDownLatentVAE(nn.Module):
         return feats
 
     def encode(self, x):
-        """Posterior means / log-variances of eps (each level conditioned on the means of the coarser ones)."""
+        """Posterior means / log-variances of eps ('topdown': each level conditioned on the means of the coarser ones)."""
         _, m, logv = self.decoder(feats=self.features(x), sample=False)
         return m, logv
 

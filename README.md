@@ -9,7 +9,7 @@ This repository contains environment setup, data download, latent caching and FI
 project2/
 ├── train.py                    # shared training script (--config configs/{vae,diffusion,flow}.yaml)
 ├── sample.py                   # checkpoint (EMA) -> submission PNGs (10,000 for FID + 20 qualitative)
-├── configs/{tdvae_wide16,tdvae,hvae,vae,diffusion,flow}.yaml   # tdvae_wide16 = final VAE; tdvae, hvae, vae = earlier VAEs
+├── configs/{tdvae_wide16,tdvae_wide16_xonly,tdvae,hvae,vae,diffusion,flow}.yaml   # tdvae_wide16 = final VAE; _xonly = same with q(eps|x) from x only; tdvae, hvae, vae = earlier VAEs
 ├── models/
 │   ├── layers.py               # timestep embedding, ResBlock, self-attention, up/downsampling
 │   ├── vae.py                  # Model 1: LatentVAE (conv encoder/decoder, z=32x4x4)       38.4M
