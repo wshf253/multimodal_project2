@@ -39,7 +39,8 @@ project2/
 │   ├── nearest_neighbors.py    # report: generated samples beside their nearest training images
 │   ├── sampler_sweep.py        # report: FID vs sampler / NFE (diffusion, flow)
 │   ├── plot_curves.py          # report: loss / FID / VAE curves and sweep plots (PDF + PNG)
-│   └── report_summary.py       # report: settings-and-results table (markdown + LaTeX)
+│   ├── report_summary.py       # report: settings-and-results table (markdown + LaTeX)
+│   └── package_submission.py   # submission zips (iCampus + Google Drive) with count / format checks
 ├── scripts/setup_env.sh  scripts/download_data.sh
 ├── scripts/train_all.sh  scripts/train_vae_sweep.sh   # several runs in one job (shared: scripts/_jobs.sh)
 ├── pyproject.toml  uv.lock  .python-version   # uv project (Python 3.12, torch 2.11 + CUDA 12.8)

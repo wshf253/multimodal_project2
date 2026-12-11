@@ -9,3 +9,4 @@ __pycache__/
 report/figs/
 report/summary.*
 logs/
+submit/
