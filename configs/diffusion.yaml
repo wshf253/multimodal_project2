@@ -1,4 +1,8 @@
-# Model 2: Latent diffusion — U-Net (192/384/384, attn 16·8·4), ~66.1M params (cap 80M)
+# Model 2 (final): Latent diffusion — U-Net (192/384/384, attn 16·8·4), ~66.1M params (cap 80M)
+# Final run: diffusion_do0.1_lr2e-4 (this file). best.pt = step 125k, chosen by the training-time FID below (DDIM 50).
+# Final sampler: sample.py --set method.sampler=dpmpp_2m method.steps=25  (NFE 25; chosen by FID vs train stats).
+# Ablations: dropout 0.0, lr 1e-4 constant, 250k (first run; FID rose after 75k = overfitting);
+#            dropout 0.1, lr 1e-4 constant, 250k (+ cosine tail to 350k): plateau at ~34 (DDIM 50).
 kind: diffusion
 model:
   name: unet
@@ -9,14 +13,14 @@ model:
   num_res_blocks: 2
   attn_resolutions: [16, 8, 4]
   head_dim: 64
-  dropout: 0.0
+  dropout: 0.1
 method:
   T: 1000
   schedule: cosine         # linear | scaled_linear | cosine
   prediction: v            # eps | v | x0
   loss_weighting: min_snr  # none | min_snr
   min_snr_gamma: 5.0
-  sampler: ddim            # ddim (η=0) | dpmpp_2m | dpmpp_3m
+  sampler: ddim            # ddim (η=0) | dpmpp_2m | dpmpp_3m. Training-time FID / checkpoint selection uses DDIM 50
   steps: 50                # NFE = steps (logsnr/karras spacing drop repeated timesteps, so NFE <= steps)
   spacing: trailing        # trailing (uniform in t) | logsnr (uniform in log-SNR between t_max and t_min) | karras
 data:
@@ -26,10 +30,10 @@ data:
 ae: checkpoints/flux-vae
 train:
   batch_size: 512
-  max_steps: 250000
-  lr: 1.0e-4
+  max_steps: 300000
+  lr: 2.0e-4
   lr_warmup: 2000
-  lr_schedule: constant
+  lr_schedule: cosine
   lr_min_ratio: 0.1
   betas: [0.9, 0.999]
   weight_decay: 0.0

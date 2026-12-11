@@ -147,6 +147,38 @@ bash scripts/train_vae_sweep.sh            # only the VAE β sweep; or choose β
   `best.pt` is chosen by the **first** entry of `eval.ref_stats`, the training statistics. The test statistics
   (second entry) are only logged, as `fid/ffhq_test10k_clean`, and skipped with a warning if they don't exist yet.
 
+## Final models (reproduction)
+
+| Model | Config (run name) | Params | best.pt | Sampler | NFE | FID (clean-fid, 10k test stats) |
+|---|---|---|---|---|---|---|
+| VAE | `configs/tdvae_wide16.yaml` (`tdvae_wide16_b0.2`) | 43.15M | step 200k | ε ~ N(0, I) → decoder, one pass | 1 | 66.04 |
+| Diffusion | `configs/diffusion.yaml` (`diffusion_do0.1_lr2e-4`) | 66.13M | step 125k | DPM-Solver++(2M), 25 steps | 25 | 30.51 |
+| Flow matching | `configs/flow.yaml` (`flow`) | 48.25M | step 275k | Heun, 25 steps | 50 | 30.16 |
+
+`best.pt` is the EMA checkpoint with the lowest training-time FID against the **training** statistics; samplers were
+chosen with `tools/sampler_sweep.py`, also by the training statistics. The test statistics are used only to report.
+
+```bash
+# 1. Train (one GPU each)
+uv run python train.py --config configs/tdvae_wide16.yaml --name tdvae_wide16_b0.2
+uv run python train.py --config configs/diffusion.yaml --name diffusion_do0.1_lr2e-4
+uv run python train.py --config configs/flow.yaml --name flow
+
+# 2. Generate the 10,000 FID images + 20 qualitative images (fixed seeds), then the official FID
+uv run python sample.py --ckpt runs/tdvae_wide16_b0.2/ckpt/best.pt --out outputs/vae
+uv run python sample.py --ckpt runs/diffusion_do0.1_lr2e-4/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
+uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+uv run python tools/clean_fid_test.py eval --folder outputs/vae/fid        # likewise diffusion, flow
+
+# 3. Interpolation grids (pass the same --set as sample.py for diffusion)
+uv run python tools/interpolate.py --ckpt runs/diffusion_do0.1_lr2e-4/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
+```
+- The submitted checkpoints (`<ID>-project2-ckpt.zip`) hold the EMA weights and the full config; pass them to
+  `sample.py --ckpt` directly to regenerate the submitted images.
+- Ablation runs used `--set` on these configs, e.g. diffusion without dropout:
+  `--set model.dropout=0.0 train.lr=1.0e-4 train.lr_schedule=constant train.max_steps=250000`;
+  VAE variants: `configs/tdvae.yaml --set method.beta=0.1` and the like (see the config headers).
+
 ## Sampling (submission)
 
 ```bash

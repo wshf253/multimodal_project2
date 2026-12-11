@@ -1,4 +1,4 @@
-# Model 1 (final): top-down hierarchical latent VAE (Ladder VAE / NVAE / VDVAE family), noise-parameterized:
+# Model 1, earlier version (final: tdvae_wide16.yaml): top-down hierarchical latent VAE (Ladder VAE / NVAE / VDVAE family), noise-parameterized:
 # eps ~ N(0, I) per latent block; the decoder maps eps to latents with conditional priors p(z_l | z_<l) and runs
 # once (NFE 1). The loss is the assignment's ||x - D(eps)||^2 + beta * KL(q(eps|x) || N(0, I)). ~44.8M params.
 # Why: with independent priors per level (configs/hvae.yaml) samples were much worse than reconstructions

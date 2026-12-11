@@ -1,4 +1,6 @@
-# Model 3: Latent flow matching — DiT (patch 2, 64 tokens), ~48.3M params (cap 50M)
+# Model 3 (final): Latent flow matching — DiT (patch 2, 64 tokens), ~48.3M params (cap 50M)
+# Final run: flow, trained 250k steps and resumed to 400k at the same constant lr (= this file).
+# best.pt = step 275k (FID flat from ~250k on). Final sampler: Heun 25 steps (NFE 50), the setting below.
 kind: flow
 model:
   name: dit
@@ -24,7 +26,7 @@ data:
 ae: checkpoints/flux-vae
 train:
   batch_size: 512
-  max_steps: 250000
+  max_steps: 400000
   lr: 2.0e-4
   lr_warmup: 2000
   lr_schedule: constant    # constant | cosine
