@@ -13,23 +13,30 @@ from .layers import AttnBlock, Downsample, EmbSequential, ResBlock, Upsample, no
 
 class UNet(nn.Module):
     def __init__(self, in_ch: int = 16, in_res: int = 16, ch: int = 192, ch_mult=(1, 2, 2), num_res_blocks: int = 2,
-                 attn_resolutions=(16, 8, 4), head_dim: int = 64, dropout: float = 0.0):
+                 attn_resolutions=(16, 8, 4), head_dim: int = 64, dropout: float = 0.0, channels=None):
+        """channels: optional explicit width per level (e.g. [192, 384, 448]) instead of ch * ch_mult;
+        ch still sets the stem and the timestep-embedding width (4 * ch)."""
         super().__init__()
+        widths = [int(c) for c in channels] if channels is not None else [ch * m for m in ch_mult]
+        for lvl, w in enumerate(widths):
+            if (in_res >> lvl) in attn_resolutions:
+                heads = max(1, w // head_dim)            # as in AttnBlock
+                assert w % heads == 0, f"width {w} at {in_res >> lvl}x{in_res >> lvl} does not split into {heads} heads"
         self.ch = ch
         emb_dim = 4 * ch
         self.time_embed = nn.Sequential(nn.Linear(ch, emb_dim), nn.SiLU(), nn.Linear(emb_dim, emb_dim))
 
         self.input_blocks = nn.ModuleList([EmbSequential(nn.Conv2d(in_ch, ch, 3, padding=1))])
         skip_chs, cur, res = [ch], ch, in_res
-        for level, mult in enumerate(ch_mult):
+        for level, width in enumerate(widths):
             for _ in range(num_res_blocks):
-                layers = [ResBlock(cur, ch * mult, emb_dim, dropout)]
-                cur = ch * mult
+                layers = [ResBlock(cur, width, emb_dim, dropout)]
+                cur = width
                 if res in attn_resolutions:
                     layers.append(AttnBlock(cur, head_dim))
                 self.input_blocks.append(EmbSequential(*layers))
                 skip_chs.append(cur)
-            if level != len(ch_mult) - 1:
+            if level != len(widths) - 1:
                 self.input_blocks.append(EmbSequential(Downsample(cur, cur)))
                 skip_chs.append(cur)
                 res //= 2
@@ -38,10 +45,10 @@ class UNet(nn.Module):
                                     ResBlock(cur, cur, emb_dim, dropout))
 
         self.output_blocks = nn.ModuleList()
-        for level, mult in reversed(list(enumerate(ch_mult))):
+        for level, width in reversed(list(enumerate(widths))):
             for i in range(num_res_blocks + 1):
-                layers = [ResBlock(cur + skip_chs.pop(), ch * mult, emb_dim, dropout)]
-                cur = ch * mult
+                layers = [ResBlock(cur + skip_chs.pop(), width, emb_dim, dropout)]
+                cur = width
                 if res in attn_resolutions:
                     layers.append(AttnBlock(cur, head_dim))
                 if level != 0 and i == num_res_blocks:
