@@ -1,0 +1,352 @@
+% Final project report: unconditional 128x128 face generation in the FLUX AE latent space.
+% Build on the server from the project root after the report tools have run:
+%   cd report && latexmk -pdf report.tex      (or upload report/ + the referenced outputs/ files to Overleaf)
+% Missing figure files are drawn as labelled boxes instead of stopping the build.
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{3pt}
+
+% ---------------------------------------------------------------- fill in
+\newcommand{\studentname}{NAME}
+\newcommand{\studentid}{STUDENT-ID}
+\newcommand{\wandburl}{https://wandb.ai/ENTITY/ffhq-latent-gen}
+\newcommand{\codeurl}{https://github.com/wshf253/multimodal_project2}
+
+% figure that degrades to a labelled box when the file is missing
+\newcommand{\fig}[2]{\IfFileExists{#2}{\includegraphics[width=#1]{#2}}%
+  {\fbox{\parbox[c][0.35#1][c]{#1}{\centering\small missing: \texttt{\detokenize{#2}}}}}}
+\newcommand{\vae}{\textsc{vae}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\title{Unconditional Face Generation in a Frozen Latent Space:\\ Latent VAE, Latent Diffusion and Latent Flow Matching}
+\author{\studentname\ (\studentid)}
+\date{Advanced Topics in Multimodal AI --- Final Project}
+
+\begin{document}
+\maketitle
+\vspace{-1.2em}
+
+\begin{abstract}
+\noindent We train three generators of $128\times128$ FFHQ faces from scratch in the latent space of the frozen FLUX
+autoencoder: a top-down hierarchical latent \vae{} (43.2M parameters, one decoder pass), a U-Net latent diffusion model
+(66.1M, DPM-Solver++(2M) with 25 network evaluations) and a DiT flow-matching model (48.2M, Heun with 50 evaluations).
+With clean-fid against the 10{,}000 test images they reach FID \textbf{66.04}, \textbf{30.51} and \textbf{30.16}, below
+the course baselines (84.40, 30.86, 31.89). We report the full settings, the ablations that led to each design,
+interpolations, and a nearest-neighbour check that finds no copying of training images.
+Code: \url{\codeurl}; training logs (WandB): \url{\wandburl}.
+\end{abstract}
+
+% =====================================================================================================
+\section{Setup}
+\textbf{Data.} We use the FFHQ \texttt{thumbnails128x128} images with the fixed split: files 00000--59999 for training
+and 60000--69999 only for the FID reference statistics. Each training image and its horizontal mirror are encoded once
+by the frozen FLUX autoencoder (AE) into a $16\times16\times16$ latent (posterior mean), giving 120k training latents.
+The per-channel mean $\mu_c$ and standard deviation $\sigma_c$ are computed from the 60k original training latents only,
+and all models learn the distribution of $x_c=(h_c-\mu_c)/\sigma_c$. Generated latents are de-normalized and decoded
+by the AE decoder. The AE is never trained.
+
+\textbf{Evaluation.} FID is computed with \texttt{clean-fid} (mode \texttt{clean}, Inception-v3) between exactly 10{,}000
+generated $128\times128$ RGB PNGs and the statistics of the 10{,}000 test images, with no filtering or post-processing.
+The FID images use seed 0 and the 20 qualitative images a separate seed (20261216). \emph{All model selection uses the
+training statistics}: checkpoints are chosen by FID against the 60k training images, measured every 10k (\vae) or 25k
+(diffusion, flow) steps with 10k samples from the EMA weights, and samplers by a sweep against the same training
+statistics. The test statistics are only reported. As a reference point, real training images score 3.81 against the
+test statistics and AE reconstructions of them 6.95, the floor imposed by the frozen AE.
+
+\textbf{Implementation.} One PyTorch codebase (\texttt{train.py}, \texttt{sample.py}) serves all three models; the
+networks, losses and samplers were written for this project with the help of an AI coding assistant, following the
+cited papers. Shared infrastructure: all latents on the GPU, AdamW, bf16 autocast, \texttt{torch.compile}, EMA, WandB
+logging, and budget checks that count parameters (frozen AE excluded, EMA copy not counted) and actual forward calls
+during sampling (the run fails above the budget). External code is limited to libraries: \texttt{diffusers} to load the
+FLUX AE and \texttt{clean-fid} for FID.
+
+% =====================================================================================================
+\section{Models}
+\subsection{Latent VAE: top-down hierarchical VAE (43.2M parameters, 1 decoder pass)}
+\textbf{Objective and generation.} The latent code is a set of noise variables $\varepsilon=(\varepsilon_1,\dots,\varepsilon_L)$
+with prior $\mathcal N(0,I)$ (10{,}240 dimensions in total). Training minimizes exactly the assignment's objective,
+\[
+\mathcal L_{\text{VAE}}=\mathbb E_{q(\varepsilon\mid x)}\big[\|x-D(\varepsilon)\|_2^2\big]+\beta\,\mathrm{KL}\big(q(\varepsilon\mid x)\,\|\,\mathcal N(0,I)\big),
+\qquad \beta=0.2,
+\]
+with both terms summed over dimensions, reparameterized sampling, and a linear KL warm-up over the first 10k steps.
+Generation draws $\varepsilon\sim\mathcal N(0,I)$ and runs the decoder once.
+
+\textbf{Architecture.} A bottom-up ResNet encoder (2 ResBlocks per level, widths 256/256/384 at $16^2/8^2/4^2$,
+self-attention at $8^2$ and $4^2$) produces features $f_{16},f_8,f_4$ of $x$. The top-down decoder starts from a learned
+$4\times4$ state $h$ and passes through latent blocks (4 at $4^2$ with 16 channels, 6 at $8^2$ with 8, 6 at $16^2$ with 4),
+upsampling between resolutions. Each latent block maps its noise through a learned conditional prior,
+$z_l=\mu_p(h)+\sigma_p(h)\odot\varepsilon_l$, then updates $h\leftarrow \mathrm{ResBlock}(h+Wz_l)$, so finer latents are
+generated in the context of coarser ones (Ladder VAE / NVAE / VDVAE family~\cite{ladder,nvae,vdvae}).
+The posterior is a diagonal Gaussian per block, $q(\varepsilon_l\mid x,\varepsilon_{<l})=\mathcal N(m_l,\mathrm{diag}\,v_l)$,
+whose mean and log-variance are predicted from $[h, f_r]$; the KL is the sum of the per-block Gaussian KLs, which equals
+the usual hierarchical term $\mathrm{KL}(q(z_l\mid\cdot)\,\|\,p(z_l\mid z_{<l}))$ because both distributions pass through
+the same affine map.\footnote{Hence $q(\varepsilon\mid x)$ is a product of conditionally diagonal Gaussians rather than a
+single diagonal Gaussian. The code also contains \texttt{model.posterior=x\_only}, where every mean and log-variance is
+computed from $x$ alone.}
+Encoder, posterior heads and decoder total 43.15M parameters, all counted against the 50M cap.
+
+\subsection{Latent diffusion: U-Net (66.1M parameters, 25 NFE)}
+\textbf{Network.} A U-Net with ResBlocks, widths 192/384/384 at $16^2/8^2/4^2$, 2 ResBlocks per level, self-attention
+(head dimension 64) at every resolution, a sinusoidal timestep embedding (MLP to 768 dimensions) added in every ResBlock,
+and dropout 0.1.
+
+\textbf{Training.} Discrete DDPM~\cite{ddpm} with $T=1000$ and the cosine schedule~\cite{iddpm},
+$x_t=\sqrt{\bar\alpha_t}x_0+\sqrt{1-\bar\alpha_t}\,\varepsilon$. The network outputs $v_\theta=\sqrt{\bar\alpha_t}\,\varepsilon-\sqrt{1-\bar\alpha_t}\,x_0$
+(v-prediction~\cite{vpred}), from which the noise prediction is exact: $\varepsilon_\theta=\sqrt{1-\bar\alpha_t}\,x_t+\sqrt{\bar\alpha_t}\,v_\theta$.
+Since $\|\varepsilon-\varepsilon_\theta\|^2=\bar\alpha_t\|v-v_\theta\|^2$, our loss
+$\min(\mathrm{SNR}_t,5)/(\mathrm{SNR}_t+1)\cdot\|v-v_\theta\|^2$ is the assignment's noise-prediction loss
+$\|\varepsilon-\varepsilon_\theta\|^2$ with the Min-SNR-5 weight $\min(\mathrm{SNR}_t,5)/\mathrm{SNR}_t$~\cite{minsnr}
+(equal to 1 at low SNR, smaller for nearly clean inputs).
+
+\textbf{Sampling.} DPM-Solver++(2M)~\cite{dpmsolverpp}, a second-order multistep solver of the probability-flow ODE in
+data prediction, which reduces to DDIM ($\eta=0$)~\cite{ddim} at first order; 25 steps evenly spaced in $t$ from $t=999$,
+so NFE $=25$.
+
+\subsection{Latent flow matching: DiT (48.2M parameters, 50 NFE)}
+\textbf{Network.} The $16\times16$ latent is cut into $2\times2$ patches (64 tokens) and processed by a DiT~\cite{dit}:
+hidden size 512, 10 blocks, 8 heads, MLP ratio 4, QK-normalization, fixed 2D sin-cos positional embedding, and
+adaLN-Zero conditioning on a sinusoidal embedding of $t$; a linear head maps every token back to a $2\times2\times16$
+velocity patch.
+
+\textbf{Training and sampling.} The straight path $x_t=(1-t)x_0+t\varepsilon$ with target $v=\varepsilon-x_0$ and loss
+$\|v-v_\theta(x_t,t)\|^2$, exactly as specified; $t$ is drawn from a logit-normal(0,1) distribution~\cite{sd3}, which
+concentrates training on intermediate noise levels. Samples integrate $dx/dt=v_\theta$ from $t=1$ to $0$ with Heun's
+method, 25 uniform steps, two evaluations each: NFE $=50$.
+
+% =====================================================================================================
+\section{Settings and results}
+Table~\ref{tab:settings} lists the final settings, read from the run configs and logs; Table~\ref{tab:results} the
+final FIDs. Each run used one NVIDIA RTX PRO 6000 GPU \todo{check GPU model}.
+
+\begin{table}[t]
+\centering\small
+\caption{Final training and sampling settings. Epochs count passes over the 120k latents (originals and mirrors).}
+\label{tab:settings}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+ & Latent VAE & Latent diffusion & Latent flow matching \\
+\midrule
+Network & top-down hierarchical VAE, widths 256/256/384, 16 latent blocks & U-Net 192/384/384, attn.\ $16^2,8^2,4^2$, dropout 0.1 & DiT-style, 512 hidden, depth 10, patch 2 (64 tokens) \\
+Parameters & 43.15M (cap 50M) & 66.13M (cap 80M) & 48.25M (cap 50M) \\
+Objective & $\|x-D(\varepsilon)\|^2+0.2\,\mathrm{KL}$, KL warm-up 10k & $\varepsilon$-MSE via $v$-pred., Min-SNR-5, cosine sched. & velocity MSE, logit-normal $t$ \\
+Optimizer & \multicolumn{3}{l}{AdamW, $\beta=(0.9,0.999)$, weight decay 0, bf16 autocast} \\
+Learning rate & $2\!\times\!10^{-4}$, 1k warm-up, cosine to $2\!\times\!10^{-5}$ & $2\!\times\!10^{-4}$, 2k warm-up, cosine to $2\!\times\!10^{-5}$ & $2\!\times\!10^{-4}$, 2k warm-up, constant \\
+Batch / updates & 256 / 200k (427 epochs) & 512 / 300k (1280 epochs) & 512 / 400k (1707 epochs) \\
+Grad.\ clipping & none & 1.0 & 1.0 \\
+EMA decay & 0.999 & 0.9999 & 0.9999 \\
+Training time & 3.2 h (17.5 it/s) & 8.3 h (10.1 it/s) & 5.1 h (22.0 it/s) \\
+Peak GPU memory & 56.0 GB & 56.5 GB & 56.1 GB \\
+Checkpoint & EMA, lowest train-ref.\ FID; step 200k & EMA, lowest train-ref.\ FID; step 125k & EMA, lowest train-ref.\ FID; step 275k \\
+Sampler & $\varepsilon\sim\mathcal N(0,I)\to D(\varepsilon)$ & DPM-Solver++(2M), 25 steps & Heun, 25 steps \\
+NFE & 1 & 25 & 50 \\
+Seeds (FID / qual.\ / interp.) & 0 / 20261216 / 2026 & 0 / 20261216 / 2026 & 0 / 20261216 / 2026 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{Final FID (clean-fid, 10{,}000 generated images). ``Train ref.''\ is the selection metric; ``test'' is the
+reported score, computed by \texttt{tools/clean\_fid\_test.py} on the submitted FID image set.}
+\label{tab:results}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Sampler, NFE & FID train ref. & \textbf{FID test} & Course baseline \\
+\midrule
+Latent VAE & one decoder pass, 1 & 64.67 & \textbf{66.04} & 84.40 \\
+Latent diffusion & DPM-Solver++(2M), 25 & 28.99 & \textbf{30.51} & 30.86 \\
+Latent flow matching & Heun, 50 & 28.69 & \textbf{30.16} & 31.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.49\linewidth}\centering\fig{\linewidth}{figs/fid_ffhq_train60k_clean.pdf}\caption{FID (train ref.) during training}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\linewidth}\centering\fig{\linewidth}{figs/vae_terms.pdf}\caption{VAE reconstruction and KL terms}\end{subfigure}
+\caption{Training curves of the final runs (EMA weights for FID; logged FID uses DDIM with 50 steps for diffusion and
+the final samplers otherwise). Loss curves of all runs are on WandB (\url{\wandburl}).}
+\label{fig:curves}
+\end{figure}
+
+\textbf{Training dynamics.} The flow model improves steadily and flattens after about 250k steps; we extended it from
+250k to 400k steps at the same learning rate and its best checkpoint is at 275k. The diffusion model reaches its best
+FID at 125k steps and then slowly gets worse while its training loss keeps falling, a sign of overfitting to the 60k
+training images (Section~\ref{sec:ablations}); the EMA checkpoint at 125k is the one selected.
+
+% =====================================================================================================
+\section{Ablations}\label{sec:ablations}
+All numbers in this section are FIDs against the training statistics with 10k samples, the metric used for decisions.
+
+\textbf{Latent VAE (Table~\ref{tab:vae}).} A single-level VAE (32$\times$4$\times$4 latent) never got below FID 171:
+its reconstructions alone already scored above 100, so it was reconstruction-limited. A two-level VAE with independent
+$\mathcal N(0,I)$ priors per level (\texttt{hvae}) reconstructed better (51--65) but sampled far worse (115--134): the
+coarse level collapsed and decoding independent prior draws hits regions the posterior never covers (a ``prior hole'').
+Making the finer latents conditional on the coarser ones (top-down) closed most of that gap (82.3). The remaining limit
+was decoder capacity at $16\times16$: doubling the width there helped (72.4), while doubling the number of latent blocks
+did not (82.6). Finally $\beta$ trades reconstruction against how well $\mathcal N(0,I)$ samples match the aggregate
+posterior; $\beta=0.2$ gave the best samples.
+
+\begin{table}[t]
+\centering\small
+\caption{VAE ablations (train ref.). ``Recon.''\ decodes posterior means of training images; ``sample'' decodes prior draws.}
+\label{tab:vae}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Change & $\beta$ & FID recon. & FID sample \\
+\midrule
+single-level VAE & latent 32$\times$4$\times$4 & 0.25--2 & 107--138 & 171--182 \\
+two-level, indep.\ priors (\texttt{hvae}) & latents at $4^2$, $8^2$ & 0.3 & 51--65 & 115--134 \\
+top-down & conditional priors & 1 / 0.3 / 0.1 & 106.8 / 52.4 / 19.1 & 123.4 / 82.3 / 71.0 \\
+top-down, deep16 & 6 (not 3) blocks at $16^2$ & 0.3 & 51.9 & 82.6 \\
+top-down, wide16 & width 256 at $16^2$ & 0.3 / 0.1 & 43.9 / 19.8 & 72.4 / 66.5 \\
+\textbf{top-down, wide16 (final)} & & \textbf{0.2} & 27.7 & \textbf{64.7} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Latent diffusion (Table~\ref{tab:diff}).} Without dropout, FID was best at 75k steps and rose afterwards, the
+classic sign of a 66M-parameter network overfitting 60k images. Dropout 0.1 removed the rise but plateaued at a constant
+learning rate of $10^{-4}$; a cosine tail did not help. A higher learning rate of $2\times10^{-4}$ with cosine decay over
+300k steps gave the best model (peak at 125k). A shorter 150k schedule and dropout 0.2 were both worse.
+
+\begin{table}[t]
+\centering\small
+\caption{Diffusion ablations. Training-time FID uses DDIM 50 steps (train ref.); the last column is the best
+DPM-Solver++(2M) setting on the selected checkpoint (train ref.\ / test).}
+\label{tab:diff}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Run & best (step) & last & DPM-Solver++(2M) \\
+\midrule
+dropout 0, lr $10^{-4}$ constant, 250k & 36.69 (75k) & 38.82 & 34.12 / 35.68 (25 steps) \\
+dropout 0.1, lr $10^{-4}$ constant, 250k & 34.11 (225k) & 34.24 & 30.88 / 32.44 (30 steps) \\
+dropout 0.1, lr $2\!\times\!10^{-4}$ cosine, 150k & --- & 34.85 & --- \\
+dropout 0.2, lr $2\!\times\!10^{-4}$ cosine, 200k & 35.41 & 35.84 & --- \\
+\textbf{final: dropout 0.1, lr $2\!\times\!10^{-4}$ cosine, 300k} & \textbf{32.27 (125k)} & 34.55 & \textbf{28.99 / 30.51} (25 steps) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Samplers (Table~\ref{tab:samplers}).} For diffusion, DPM-Solver++(2M) beats DDIM at every step count and peaks
+at 25 steps; more steps did not help. A third-order solver (3M) and steps spaced uniformly in log-SNR were both worse
+(31.9--33.0 vs 30.9 on the same checkpoint), although 3M integrates the ODE more accurately on a Gaussian test case:
+with a cosine schedule, steps uniform in $t$ already sit where they are needed. For flow, Heun at 50 NFE beats Euler at
+50 NFE by 2.5 FID, and a uniform time grid beat shifted grids (time shift 0.5--3: 28.8--31.1 vs 28.7).
+
+\begin{table}[t]
+\centering\small
+\caption{Sampler sweeps, FID (train ref.) by NFE. Diffusion rows: first checkpoint (dropout 0) and final checkpoint;
+flow rows: 250k checkpoint.}
+\label{tab:samplers}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Model & Sampler & NFE 5 & NFE 10 & NFE 20 & NFE 25 & NFE 30--40 & NFE 50 \\
+\midrule
+diffusion (first) & DDIM & 126.4 & 64.7 & --- & 40.8 & --- & 36.9 \\
+diffusion (first) & DPM-Solver++(2M) & 108.0 & 50.0 & --- & 34.1 & --- & 34.6 \\
+diffusion (final) & DPM-Solver++(2M) & --- & --- & 29.8 & \textbf{29.0} & 29.1 / 29.7 & --- \\
+flow & Euler & 106.4 & 52.8 & --- & 34.4 & --- & 31.2 \\
+flow & Heun (NFE $=2\times$steps) & 119.5$^{\dagger}$ & 61.6 & 33.7 & --- & --- & \textbf{28.7} \\
+\bottomrule
+\multicolumn{8}{@{}l}{\footnotesize $^{\dagger}$ 3 Heun steps = 6 NFE.}
+\end{tabular}
+\end{table}
+
+% =====================================================================================================
+\section{Qualitative results}
+Figure~\ref{fig:qual} shows the 20 qualitative images submitted for each model, generated from a fixed seed and not
+selected. \todo{describe what you see: e.g.\ sharpness and variety (age, pose, glasses, background) of diffusion and
+flow samples and their typical failures; VAE samples' global structure vs.\ texture detail}. Smoother VAE textures would
+be expected from an MSE-trained decoder whose prior samples fall partly outside the posterior's support.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/vae/qual_grid.png}\caption{Latent VAE}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/diffusion/qual_grid.png}\caption{Latent diffusion}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/flow/qual_grid.png}\caption{Latent flow matching}\end{subfigure}
+\caption{The 20 submitted qualitative images per model (seed 20261216, no selection).}
+\label{fig:qual}
+\end{figure}
+
+\textbf{Interpolation (Figure~\ref{fig:interp}).} Each row interpolates between two independent draws $z_a,z_b$ of the
+model's input noise (the 10{,}240-dimensional $\varepsilon$ for the VAE; the $16\times16\times16$ initial noise for
+diffusion and flow), taken from a fixed seed (2026) rather than chosen by hand. The 10 columns are spherical
+interpolations $\mathrm{slerp}(z_a,z_b,\alpha)$ for $\alpha=0,\frac19,\dots,1$, and every column is decoded with the
+model's final sampler. We use slerp because a linear midpoint of two Gaussian vectors has only about $0.71$ times the
+typical norm, which the models never see during training. All three models change identity, pose, hair and background
+\todo{describe the grids: do identity, pose, hair and background change smoothly? any abrupt jumps, and in which model?}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.49\linewidth}\centering\fig{\linewidth}{../outputs/vae/interp_8x10.png}\caption{Latent VAE}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\linewidth}\centering\fig{\linewidth}{../outputs/diffusion/interp_8x10.png}\caption{Latent diffusion}\end{subfigure}\\[4pt]
+\begin{subfigure}[t]{0.49\linewidth}\centering\fig{\linewidth}{../outputs/flow/interp_8x10.png}\caption{Latent flow matching}\end{subfigure}
+\caption{$8\times10$ interpolation grids: rows are pairs of fixed-seed noise draws, columns slerp between them.}
+\label{fig:interp}
+\end{figure}
+
+\textbf{Nearest training images (Figure~\ref{fig:nn}).} For the first 8 qualitative images of each model (not selected)
+we search all 60{,}000 training images, in both orientations because training used mirrors, by L2 distance between
+clean-fid Inception features (what FID measures); pixel-space L2 gives the same conclusions. None of the samples is a
+copy \todo{check the figure: nearest images should share pose or hair colour but show different people}. Over all 10k FID images, the median
+nearest-neighbour distance (Inception) is 12.18 (VAE), 11.42 (diffusion) and 11.32 (flow), slightly \emph{larger} than
+the 10.48 between a real training image and the rest of the training set; the closest generated pairs (4.7--7.0) remain
+far above the closest real pairs (2.3, near-duplicates within FFHQ). In pixel space the medians match the real ones
+(41.7--42.6 vs 42.3). The models therefore generalize rather than memorize, consistent with selecting the diffusion
+checkpoint before its overfitting phase.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/vae/nn_inception.png}\caption{Latent VAE}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/diffusion/nn_inception.png}\caption{Latent diffusion}\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}\centering\fig{\linewidth}{../outputs/flow/nn_inception.png}\caption{Latent flow matching}\end{subfigure}
+\caption{8 generated samples per model (first column) beside their 5 nearest training images (Inception-feature L2;
+labels give distance and file number, (m) marks a mirrored match).}
+\label{fig:nn}
+\end{figure}
+
+% =====================================================================================================
+\section{Discussion}
+The two iterative models end within 0.4 FID of each other although the flow model uses 27\% fewer parameters and the
+diffusion model half the evaluations; the decisive changes were regularization and learning rate for diffusion, and a
+second-order solver and longer training for flow. For the VAE, the one-pass budget and the fixed
+$\mathcal N(0,I)$ prior make the match between prior and aggregate posterior the main difficulty: the hierarchy with
+conditional priors halved the gap between reconstruction and sample FID, but a gap of about 37 FID remains (27.7 vs 64.7),
+so better prior matching rather than sharper reconstruction would be the next step. All three models stay well above
+the AE floor of 6.95, so the frozen autoencoder is not what limits them.
+
+\begin{thebibliography}{99}\small
+\setlength{\itemsep}{0pt}
+\bibitem{ddpm} J.~Ho, A.~Jain, P.~Abbeel. Denoising diffusion probabilistic models. NeurIPS 2020.
+\bibitem{ddim} J.~Song, C.~Meng, S.~Ermon. Denoising diffusion implicit models. ICLR 2021.
+\bibitem{iddpm} A.~Nichol, P.~Dhariwal. Improved denoising diffusion probabilistic models. ICML 2021.
+\bibitem{vpred} T.~Salimans, J.~Ho. Progressive distillation for fast sampling of diffusion models. ICLR 2022.
+\bibitem{minsnr} T.~Hang et al. Efficient diffusion training via Min-SNR weighting strategy. ICCV 2023.
+\bibitem{dpmsolverpp} C.~Lu et al. DPM-Solver++: fast solver for guided sampling of diffusion probabilistic models. 2022.
+\bibitem{dit} W.~Peebles, S.~Xie. Scalable diffusion models with transformers. ICCV 2023.
+\bibitem{sd3} P.~Esser et al. Scaling rectified flow transformers for high-resolution image synthesis. ICML 2024.
+\bibitem{fm} Y.~Lipman et al. Flow matching for generative modeling. ICLR 2023.
+\bibitem{ladder} C.~K.~S{\o}nderby et al. Ladder variational autoencoders. NeurIPS 2016.
+\bibitem{nvae} A.~Vahdat, J.~Kautz. NVAE: a deep hierarchical variational autoencoder. NeurIPS 2020.
+\bibitem{vdvae} R.~Child. Very deep VAEs generalize autoregressive models and can outperform them on images. ICLR 2021.
+\bibitem{cleanfid} G.~Parmar, R.~Zhang, J.-Y.~Zhu. On aliased resizing and surprising subtleties in GAN evaluation. CVPR 2022.
+\bibitem{flux} Black Forest Labs. FLUX.1 autoencoder. \url{https://huggingface.co/black-forest-labs/FLUX.1-dev}.
+\end{thebibliography}
+
+\end{document}
