@@ -14,9 +14,9 @@ reported FID. Seeds: training 0, FID images 0, qualitative images 20261216, inte
 
 ## 1. Setup
 
+Run everything from the root of this folder (the unzipped code).
+
 ```bash
-git clone https://github.com/wshf253/multimodal_project2.git project2
-cd project2
 curl -LsSf https://astral.sh/uv/install.sh | sh   # uv, if missing
 bash scripts/setup_env.sh                         # uv sync --locked (Python 3.12, PyTorch 2.11 + CUDA 12.8) + GPU check
 ```
