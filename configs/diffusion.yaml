@@ -1,8 +1,10 @@
-# Model 2 (final): Latent diffusion — U-Net (192/384/384, attn 16·8·4), ~66.1M params (cap 80M)
-# Final run: diffusion_do0.1_lr2e-4 (this file). best.pt = step 125k, chosen by the training-time FID below (DDIM 50).
+# Model 2 (final): Latent diffusion — U-Net (288/384/384, attn 16·8·4), ~74.1M params (cap 80M)
+# Final run: diffusion_c288 (this file). best.pt = EMA checkpoint with the lowest training-time FID (DDIM 50).
 # Final sampler: sample.py --set method.sampler=dpmpp_2m method.steps=25  (NFE 25; chosen by FID vs train stats).
-# Ablations: dropout 0.0, lr 1e-4 constant, 250k (first run; FID rose after 75k = overfitting);
-#            dropout 0.1, lr 1e-4 constant, 250k (+ cosine tail to 350k): plateau at ~34 (DDIM 50).
+# Ablations: widths 192/384/384 (66.1M), dropout 0.0, lr 1e-4 constant, 250k (FID rose after 75k = overfitting);
+#            widths 192/384/384, dropout 0.1, lr 1e-4 constant, 250k (+ cosine tail to 350k): plateau at ~34 (DDIM 50);
+#            widths 192/384/384, dropout 0.1, lr 2e-4 cosine, 300k (run diffusion_do0.1_lr2e-4): best 32.27 at 125k;
+#            widths 192/384/448 (76.9M), same recipe: 35.9 at 300k.
 kind: diffusion
 model:
   name: unet
@@ -10,6 +12,7 @@ model:
   in_res: 16
   ch: 192
   ch_mult: [1, 2, 2]
+  channels: [288, 384, 384]   # explicit per-level widths; overrides ch * ch_mult
   num_res_blocks: 2
   attn_resolutions: [16, 8, 4]
   head_dim: 64
