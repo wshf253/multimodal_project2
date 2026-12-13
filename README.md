@@ -12,14 +12,14 @@ project2/
 ├── configs/{tdvae_wide16,tdvae_wide16_xonly,tdvae,hvae,vae,diffusion,flow}.yaml   # tdvae_wide16 = final VAE; _xonly = ablation with q(eps|x) from x only (much worse); tdvae, hvae, vae = earlier VAEs
 ├── models/
 │   ├── layers.py               # timestep embedding, ResBlock, self-attention, up/downsampling
-│   ├── vae.py                  # Model 1: LatentVAE (conv encoder/decoder, z=32x4x4)       38.4M
+│   ├── vae.py                  # Model 1 variant (earlier): plain VAE, z=32x4x4            38.4M
 │   ├── hvae.py                 # Model 1 variant: multi-scale VAE, independent N(0,I) levels 46.4M
 │   ├── tdvae.py                # Model 1 (final): top-down hierarchical VAE (ladder/VDVAE)  43.2M (wide16)
-│   ├── unet.py                 # Model 2: U-Net (192/384/384, attn at 16·8·4)             66.1M
+│   ├── unet.py                 # Model 2: U-Net (final widths 288/384/384, attn at 16·8·4) 74.1M
 │   └── dit.py                  # Model 3: DiT (patch 2 → 64 tokens, adaLN-Zero, 512x10)   48.3M
 ├── methods/
 │   ├── vae.py                  # β-VAE loss (+KL warm-up), z~N(0,I) → one decoder pass
-│   ├── diffusion.py            # ε/v/x0 prediction, cosine etc. schedules, Min-SNR, DDIM(η=0) / DPM-Solver++(2M)
+│   ├── diffusion.py            # ε/v/x0 prediction, cosine etc. schedules, Min-SNR, DDIM(η=0) / DPM-Solver++(2M/3M)
 │   └── flow.py                 # x_t=(1-t)x0+tε, v=ε-x0, uniform/logit-normal t, Euler / Heun
 ├── common/
 │   ├── data.py                 # fixed split (train 00000-59999 / test 60000-69999)
@@ -157,77 +157,85 @@ bash scripts/train_vae_sweep.sh            # only the VAE β sweep; or choose β
 
 `best.pt` is the EMA checkpoint with the lowest training-time FID against the **training** statistics; samplers were
 chosen with `tools/sampler_sweep.py`, also by the training statistics. The test statistics are used only to report.
+Seeds: training 0, FID images 0, qualitative images 20261216, interpolation 2026 (all defaults of the scripts).
+
+### A. Regenerate the submitted images from the submitted checkpoints (no dataset needed)
+
+`<ID>-project2-ckpt.zip` holds, per model, the final checkpoint (`best.pt`: EMA weights + full config),
+`sample_meta.json` (sampler, NFE and seeds of the submitted images) and `latent_stats.pt` (latent normalization).
 
 ```bash
-# 1. Train (one GPU each)
+bash scripts/setup_env.sh                                                     # environment (see "Environment")
+uv run hf download diffusers/FLUX.1-vae --local-dir checkpoints/flux-vae      # the frozen AE only
+unzip <ID>-project2-ckpt.zip -d submitted
+uv run python sample.py --ckpt submitted/vae/best.pt --out outputs/vae
+uv run python sample.py --ckpt submitted/diffusion/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
+uv run python sample.py --ckpt submitted/flow/best.pt --out outputs/flow
+```
+Each command writes `outputs/<model>/fid/` (10,000 PNGs, seed 0) and `outputs/<model>/qual/` (20 PNGs, seed
+20261216), identical to the submitted images up to GPU numerics. The diffusion checkpoint stores the sampler used
+during training (DDIM, 50 steps), so the final sampler is passed with `--set`; VAE and flow use their stored settings.
+Computing FID additionally needs the test statistics (Data preparation, steps 1 and 3), then:
+```bash
+uv run python tools/clean_fid_test.py eval --folder outputs/vae/fid
+uv run python tools/clean_fid_test.py eval --folder outputs/diffusion/fid
+uv run python tools/clean_fid_test.py eval --folder outputs/flow/fid
+```
+
+### B. Train from scratch
+
+After "Environment" and "Data preparation" (all four steps):
+```bash
+# 1. Train (one GPU each; resumes automatically if interrupted)
 uv run python train.py --config configs/tdvae_wide16.yaml --name tdvae_wide16_b0.2
 uv run python train.py --config configs/diffusion.yaml --name diffusion_c288
 uv run python train.py --config configs/flow.yaml --name flow
 
-# 2. Generate the 10,000 FID images + 20 qualitative images (fixed seeds), then the official FID
+# 2. 10,000 FID images + 20 qualitative images, then the official FID
 uv run python sample.py --ckpt runs/tdvae_wide16_b0.2/ckpt/best.pt --out outputs/vae
 uv run python sample.py --ckpt runs/diffusion_c288/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
 uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
-uv run python tools/clean_fid_test.py eval --folder outputs/vae/fid        # likewise diffusion, flow
+uv run python tools/clean_fid_test.py eval --folder outputs/vae/fid
+uv run python tools/clean_fid_test.py eval --folder outputs/diffusion/fid
+uv run python tools/clean_fid_test.py eval --folder outputs/flow/fid
 
-# 3. Interpolation grids (pass the same --set as sample.py for diffusion)
+# 3. Report figures: 8x10 interpolation grids (same --set as sample.py for diffusion) and nearest neighbours
+uv run python tools/interpolate.py --ckpt runs/tdvae_wide16_b0.2/ckpt/best.pt --out outputs/vae
 uv run python tools/interpolate.py --ckpt runs/diffusion_c288/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
+uv run python tools/interpolate.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+uv run python tools/nearest_neighbors.py --samples outputs/vae/qual outputs/diffusion/qual outputs/flow/qual
+
+# 4. Sampler sweeps (FID vs solver / steps) and the settings-and-results table
+uv run python tools/sampler_sweep.py --ckpt runs/diffusion_c288/ckpt/best.pt --out outputs/diffusion --grid "method.sampler=ddim method.steps=50" "method.sampler=dpmpp_2m method.steps=20" "method.sampler=dpmpp_2m method.steps=25" "method.sampler=dpmpp_2m method.steps=30" "method.sampler=dpmpp_2m method.steps=40"
+uv run python tools/sampler_sweep.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+uv run python tools/report_summary.py --runs runs/tdvae_wide16_b0.2 runs/diffusion_c288 runs/flow --out report
+
+# 5. Submission zips (checks image counts / format and that the images come from these checkpoints)
+uv run python tools/package_submission.py --id <ID> --report report/report.pdf --vae runs/tdvae_wide16_b0.2/ckpt/best.pt --diffusion runs/diffusion_c288/ckpt/best.pt --flow runs/flow/ckpt/best.pt
 ```
-- The submitted checkpoints (`<ID>-project2-ckpt.zip`) hold the EMA weights and the full config; pass them to
-  `sample.py --ckpt` directly to regenerate the submitted images.
 - Ablation runs used `--set` on these configs, e.g. the 66M diffusion U-Net without dropout:
   `--set model.channels=null model.dropout=0.0 train.lr=1.0e-4 train.lr_schedule=constant train.max_steps=250000`;
   VAE variants: `configs/tdvae.yaml --set method.beta=0.1` and the like (see the config headers).
 
-## Sampling (submission)
+## Sampling and report tools (details)
 
-```bash
-uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow \
-    --ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz
-# -> outputs/flow/fid/ (10,000 images, seed 0), outputs/flow/qual/ (20 images, separate seed), sample_meta.json,
-#    outputs/flow/qual_grid.png (the 20 qualitative images as a 4x5 grid for the report; kept outside qual/)
-
-# Compare samplers without retraining
-uv run python sample.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion_dpm --set method.sampler=dpmpp_2m
-uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow_euler50 --set method.sampler=euler method.steps=50
-```
+- `sample.py` writes `fid/` (10,000 images, seed 0), `qual/` (20 images, separate seed), `sample_meta.json` and
+  `qual_grid.png` (the 20 qualitative images as a 4x5 grid for the report; kept outside `qual/`). Add
+  `--ref_stats cache/fid_stats/ffhq_train60k_clean.npz cache/fid_stats/ffhq_test10k_clean.npz` to print FID right away.
 - Every sampler is deterministic given its initial noise. The same seed gives the same images regardless of batch size.
 - NFE is counted from actual forward calls; exceeding the budget (50) raises an error.
-
-## Report figures and analysis
-
-Run these after `sample.py` has produced `outputs/<model>/` for each model (names below assume `outputs/vae`,
-`outputs/diffusion`, `outputs/flow`). Outputs under `report/figs/` and `report/summary.*` are git-ignored.
-
-```bash
-# 8x10 interpolation grid per model -> outputs/<model>/interp_8x10.png (+ _meta.json with how it was made)
-for m in vae diffusion flow; do uv run python tools/interpolate.py --ckpt runs/$m/ckpt/best.pt --out outputs/$m; done
-
-# nearest training images -> outputs/<model>/nn_{inception,pixel}.png, nn_*_closest.png, nn_*.json
-uv run python tools/nearest_neighbors.py --samples outputs/vae/qual outputs/diffusion/qual outputs/flow/qual
-
-# FID vs NFE for each sampler (10k images per setting; minutes each) -> outputs/<model>/sampler_sweep.json
-uv run python tools/sampler_sweep.py --ckpt runs/diffusion/ckpt/best.pt --out outputs/diffusion
-uv run python tools/sampler_sweep.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
-
-# curves from metrics.jsonl (the same numbers WandB shows) + sweep plots -> report/figs/*.pdf|png
-uv run python tools/plot_curves.py --runs runs/vae_b* runs/diffusion runs/flow \
-    --sweep outputs/diffusion/sampler_sweep.json outputs/flow/sampler_sweep.json
-
-# settings-and-results table -> report/summary.{md,tex,json}
-uv run python tools/report_summary.py --runs runs/vae_b1 runs/diffusion runs/flow
-```
 - **Interpolation**: each row slerps between two fixed-seed draws of the model's input noise (VAE prior z; initial
   noise latent for diffusion and flow) over 10 evenly spaced α, then runs the model's normal deterministic sampler.
   `--mode lerp` gives the linear version for comparison. The `how` field of the meta file is a ready description.
 - **Nearest neighbors**: the first 8 qualitative images (no picking), searched over all 60k training images in both
   orientations (training used flips; mirrored matches are marked `(m)`). `*_closest.png` shows the 8 of the 10k
   FID images that are closest to any training image, and the JSON compares the generated images' distances with
-  training images' leave-one-out distances, which is the memorization check for the report.
+  training images' leave-one-out distances, which is the memorization check for the report. The first run caches
+  the training images and their Inception features in `cache/nn/` (about 3.5 GB).
 - **Sampler sweep**: all settings share the same initial noise. Pick by the training-stats FID (first column); the
   test-stats FID is only reported.
-- **Report sizes**: the first nearest-neighbor run caches the training images and their Inception features in
-  `cache/nn/` (about 3.5 GB) so later runs take seconds.
+- **Curves**: `tools/plot_curves.py --runs <run dirs>` draws loss / FID curves from `metrics.jsonl` (the same numbers
+  WandB shows). Outputs under `report/figs/` and `report/summary.*` are git-ignored.
 
 ## Using the latents (reference)
 

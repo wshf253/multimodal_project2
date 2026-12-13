@@ -1,7 +1,7 @@
 """Build the submission zips, checking every count and image format first.
 
     uv run python tools/package_submission.py --id 2020123456 --report report/report.pdf \
-        --vae runs/tdvae_wide16_b0.2/ckpt/best.pt --diffusion runs/diffusion/ckpt/best.pt --flow runs/flow/ckpt/best.pt
+        --vae runs/tdvae_wide16_b0.2/ckpt/best.pt --diffusion runs/diffusion_c288/ckpt/best.pt --flow runs/flow/ckpt/best.pt
 
     -> submit/<ID>-project2-submit.zip   (iCampus) = code zip + report PDF + samples zip
          <ID>-project2-code.zip          tracked files of the git HEAD (git archive), no data / runs / outputs
@@ -10,6 +10,7 @@
        submit/<ID>-project2-fid.zip      (Google Drive) vae/ diffusion/ flow/, 10,000 PNGs each   (outputs/<model>/fid)
        submit/<ID>-project2-ckpt.zip     (Google Drive) vae/ diffusion/ flow/: the final checkpoint (EMA weights + config)
                                          + sample_meta.json (sampler, NFE, seeds used for the submitted images)
+                                         + latent_stats.pt (latent normalization, so sample.py needs no dataset)
 
 Each outputs/<model>/sample_meta.json must name the checkpoint given here, so the zipped images and checkpoints
 belong together. PNGs are stored without recompression (they are already compressed).
@@ -49,6 +50,8 @@ def main():
     ap.add_argument("--skip_report", action="store_true", help="build everything but the iCampus zip (no PDF yet)")
     for m in MODELS:
         ap.add_argument(f"--{m}", required=True, help=f"final {m} checkpoint (the one sample.py used)")
+    ap.add_argument("--latent_stats", default="cache/latents/latent_stats.pt",
+                    help="latent normalization statistics, copied next to each checkpoint in the ckpt zip")
     ap.add_argument("--outputs_root", default="outputs")
     ap.add_argument("--out", default="submit")
     ap.add_argument("--allow_dirty", action="store_true", help="package the code even with uncommitted changes")
@@ -59,6 +62,8 @@ def main():
     pre = f"{args.id}-project2"
 
     # ------------------------------------------------------------------ checks
+    if not Path(args.latent_stats).exists():
+        raise SystemExit(f"{args.latent_stats} not found (tools/prepare_latents.py writes it)")
     qual, fid, metas = {}, {}, {}
     for m in MODELS:
         d = root / m
@@ -92,6 +97,7 @@ def main():
         for m in MODELS:
             z.write(getattr(args, m), f"{m}/{Path(getattr(args, m)).name}")
             z.write(metas[m], f"{m}/sample_meta.json")
+            z.write(args.latent_stats, f"{m}/latent_stats.pt")   # normalization stats, so sample.py runs without the data
     print(f"[zip] {ckpt_zip}  ({ckpt_zip.stat().st_size / 1e6:.1f} MB)")
 
     # ------------------------------------------------------------------ iCampus zip
