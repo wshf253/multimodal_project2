@@ -7,6 +7,8 @@
          <ID>-project2-code.zip          tracked files of the git HEAD (git archive), no data / runs / outputs
          <ID>-project2-report.pdf
          <ID>-project2-samples.zip       vae/ diffusion/ flow/, 20 PNGs each   (outputs/<model>/qual)
+       submit/<ID>-project2-code.zip, submit/<ID>-project2-samples.zip   (also written separately; with --skip_report
+                                         only these, and the submit zip is assembled by hand with the PDF)
        submit/<ID>-project2-fid.zip      (Google Drive) vae/ diffusion/ flow/, 10,000 PNGs each   (outputs/<model>/fid)
        submit/<ID>-project2-ckpt.zip     (Google Drive) vae/ diffusion/ flow/: the final checkpoint (EMA weights + config)
                                          + sample_meta.json (sampler, NFE, seeds used for the submitted images)
@@ -20,7 +22,6 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
-import tempfile
 import zipfile
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True, help="student ID used in the file names")
     ap.add_argument("--report", default=None, help="report PDF (required unless --skip_report)")
-    ap.add_argument("--skip_report", action="store_true", help="build everything but the iCampus zip (no PDF yet)")
+    ap.add_argument("--skip_report", action="store_true", help="build the code, samples, fid and ckpt zips but not the iCampus zip (add the PDF yourself)")
     for m in MODELS:
         ap.add_argument(f"--{m}", required=True, help=f"final {m} checkpoint (the one sample.py used)")
     ap.add_argument("--latent_stats", default="cache/latents/latent_stats.pt",
@@ -101,24 +102,22 @@ def main():
     print(f"[zip] {ckpt_zip}  ({ckpt_zip.stat().st_size / 1e6:.1f} MB)")
 
     # ------------------------------------------------------------------ iCampus zip
+    code_zip = out / f"{pre}-code.zip"
+    code_zip.unlink(missing_ok=True)
+    subprocess.run(["git", "archive", "--format=zip", f"--prefix={pre}-code/", "-o", str(code_zip), "HEAD"], check=True)
+    print(f"[zip] {code_zip}  ({code_zip.stat().st_size / 1e6:.1f} MB)")
+    samples_zip = out / f"{pre}-samples.zip"
+    zip_folders(samples_zip, qual)
     if args.skip_report:
-        print("[skip] no report yet: the iCampus zip was not built")
+        print(f"[skip] no report: put {code_zip.name}, {pre}-report.pdf and {samples_zip.name} into {pre}-submit.zip yourself")
         return
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        code_zip = tmp / f"{pre}-code.zip"
-        subprocess.run(["git", "archive", "--format=zip", f"--prefix={pre}-code/", "-o", str(code_zip), "HEAD"],
-                       check=True)
-        samples_zip = tmp / f"{pre}-samples.zip"
-        zip_folders(samples_zip, qual)
-        submit_zip = out / f"{pre}-submit.zip"
-        with zipfile.ZipFile(submit_zip, "w", compression=zipfile.ZIP_STORED) as z:
-            z.write(code_zip, code_zip.name)
-            z.write(args.report, f"{pre}-report.pdf")
-            z.write(samples_zip, samples_zip.name)
-        print(f"[zip] {submit_zip}  ({submit_zip.stat().st_size / 1e6:.1f} MB): {code_zip.name}, "
-              f"{pre}-report.pdf, {samples_zip.name}")
-
+    submit_zip = out / f"{pre}-submit.zip"
+    with zipfile.ZipFile(submit_zip, "w", compression=zipfile.ZIP_STORED) as z:
+        z.write(code_zip, code_zip.name)
+        z.write(args.report, f"{pre}-report.pdf")
+        z.write(samples_zip, samples_zip.name)
+    print(f"[zip] {submit_zip}  ({submit_zip.stat().st_size / 1e6:.1f} MB): {code_zip.name}, "
+          f"{pre}-report.pdf, {samples_zip.name}")
 
 if __name__ == "__main__":
     main()
