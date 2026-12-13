@@ -152,7 +152,7 @@ bash scripts/train_vae_sweep.sh            # only the VAE β sweep; or choose β
 | Model | Config (run name) | Params | best.pt | Sampler | NFE | FID (clean-fid, 10k test stats) |
 |---|---|---|---|---|---|---|
 | VAE | `configs/tdvae_wide16.yaml` (`tdvae_wide16_b0.2`) | 43.15M | step 200k | ε ~ N(0, I) → decoder, one pass | 1 | 66.04 |
-| Diffusion | `configs/diffusion.yaml` (`diffusion_c288`) | 74.07M | lowest-FID EMA step | DPM-Solver++(2M), 25 steps | 25 | 22.64 |
+| Diffusion | `configs/diffusion.yaml` (`diffusion_c288`) | 74.07M | step 100k | DPM-Solver++(2M), 25 steps | 25 | 22.64 |
 | Flow matching | `configs/flow.yaml` (`flow`) | 48.25M | step 275k | Heun, 25 steps | 50 | 30.16 |
 
 `best.pt` is the EMA checkpoint with the lowest training-time FID against the **training** statistics; samplers were

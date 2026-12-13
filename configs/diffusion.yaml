@@ -1,5 +1,5 @@
 # Model 2 (final): Latent diffusion — U-Net (288/384/384, attn 16·8·4), ~74.1M params (cap 80M)
-# Final run: diffusion_c288 (this file). best.pt = EMA checkpoint with the lowest training-time FID (DDIM 50).
+# Final run: diffusion_c288 (this file). best.pt = step 100k (FID 24.16), chosen by the training-time FID below (DDIM 50).
 # Final sampler: sample.py --set method.sampler=dpmpp_2m method.steps=25  (NFE 25; chosen by FID vs train stats).
 # Ablations: widths 192/384/384 (66.1M), dropout 0.0, lr 1e-4 constant, 250k (FID rose after 75k = overfitting);
 #            widths 192/384/384, dropout 0.1, lr 1e-4 constant, 250k (+ cosine tail to 350k): plateau at ~34 (DDIM 50);
