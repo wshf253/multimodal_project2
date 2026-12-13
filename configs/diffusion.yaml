@@ -4,7 +4,7 @@
 # Ablations: widths 192/384/384 (66.1M), dropout 0.0, lr 1e-4 constant, 250k (FID rose after 75k = overfitting);
 #            widths 192/384/384, dropout 0.1, lr 1e-4 constant, 250k (+ cosine tail to 350k): plateau at ~34 (DDIM 50);
 #            widths 192/384/384, dropout 0.1, lr 2e-4 cosine, 300k (run diffusion_do0.1_lr2e-4): best 32.27 at 125k;
-#            widths 192/384/448 (76.9M), same recipe: 35.9 at 300k.
+#            widths 192/384/448 (76.9M), same recipe: best 32.91, 35.9 at 300k.
 kind: diffusion
 model:
   name: unet
