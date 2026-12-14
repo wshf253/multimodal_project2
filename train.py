@@ -42,6 +42,12 @@ def lr_lambda(tc: dict):
             return (step + 1) / warm
         if sched == "constant":
             return 1.0
+        if sched == "wsd":   # warmup-stable-decay: constant, then linear decay to min_ratio over the last lr_decay_steps
+            decay = int(tc.get("lr_decay_steps", 0))
+            start = total - decay
+            if decay <= 0 or step < start:
+                return 1.0
+            return 1.0 - (1.0 - min_ratio) * min(1.0, (step - start) / decay)
         prog = min(1.0, (step - warm) / max(1, total - warm))
         return min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * prog))
     return f
@@ -75,7 +81,8 @@ def main():
     ap.add_argument("--config", required=True)
     ap.add_argument("--name", default=None, help="run name (default: the config's kind). Outputs go to runs/<name>/")
     ap.add_argument("--set", nargs="*", default=[], help="config overrides, e.g. train.lr=1e-4 model.depth=12")
-    ap.add_argument("--resume", default="auto", help="'auto' (resume from runs/<name>/ckpt/latest.pt if present) | 'none' | path")
+    ap.add_argument("--resume", default="auto", help="'auto' (resume from runs/<name>/ckpt/latest.pt if present) | 'none' | path to another run's "
+                         "checkpoint to branch from (own WandB run and best.pt; later restarts use runs/<name>/ckpt/latest.pt)")
     args = ap.parse_args()
 
     cfg = load_config(args.config, args.set)
@@ -121,12 +128,17 @@ def main():
     step, train_time, best_fid, wandb_id = 0, 0.0, float("inf"), None
     latest = run_dir / "ckpt" / "latest.pt"
     resume_path = None if args.resume == "none" else (latest if args.resume == "auto" else Path(args.resume))
+    if args.resume not in ("none", "auto") and latest.exists():
+        resume_path = latest   # a branched run that was interrupted continues from its own latest.pt
     if resume_path is not None and resume_path.exists():
         ck = torch.load(resume_path, map_location="cpu", weights_only=False)
         model.load_state_dict(ck["model"]); ema.load_state_dict(ck["ema"])
         opt.load_state_dict(ck["opt"]); sched.load_state_dict(ck["sched"])
         step, train_time = ck["step"], ck.get("train_time", 0.0)
         best_fid, wandb_id = ck.get("best_fid", float("inf")), ck.get("wandb_id")
+        if resume_path.resolve() != latest.resolve():   # branched from another run: own WandB run and own best.pt
+            best_fid, wandb_id = float("inf"), None
+            cfg.setdefault("log", {})["branched_from"] = str(resume_path)
         print(f"[resume] resuming from {resume_path} at step {step}")
     dump_config(cfg, run_dir / "config.yaml")
 

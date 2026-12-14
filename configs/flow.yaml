@@ -29,7 +29,7 @@ train:
   max_steps: 400000
   lr: 2.0e-4
   lr_warmup: 2000
-  lr_schedule: constant    # constant | cosine
+  lr_schedule: constant    # constant | cosine | wsd (constant, then linear decay over the last lr_decay_steps)
   lr_min_ratio: 0.1
   betas: [0.9, 0.999]
   weight_decay: 0.0
