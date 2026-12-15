@@ -7,7 +7,7 @@ in one codebase (`train.py` / `sample.py` + one config per model).
 |---|---|---|---|---|---|---|
 | VAE | `configs/tdvae_wide16.yaml` (`tdvae_wide16_b0.2`) | 43.15M | step 200k | z ~ N(0, I) → decoder | 1 | 66.04 |
 | Diffusion | `configs/diffusion.yaml` (`diffusion_c288`) | 74.07M | step 100k | DPM-Solver++(2M), 25 steps | 25 | 22.64 |
-| Flow matching | `configs/flow.yaml` (`flow`) | 48.25M | step 275k | Heun, 25 steps | 50 | 30.16 |
+| Flow matching | `configs/flow.yaml` (`flow_p1`) | 48.20M | step 175k | Heun, 25 steps | 50 | 15.96 |
 
 Checkpoints and samplers were chosen by FID against the **training** images; the test images are used only for the
 reported FID. Seeds: training 0, FID images 0, qualitative images 20261216, interpolation 2026 (script defaults).
@@ -60,7 +60,7 @@ If the AE download returns 401/403, run `uv run hf auth login` first. Rerunning 
 uv run wandb login                                 # or add --set log.wandb_mode=offline to train.py
 uv run python train.py --config configs/tdvae_wide16.yaml --name tdvae_wide16_b0.2
 uv run python train.py --config configs/diffusion.yaml --name diffusion_c288
-uv run python train.py --config configs/flow.yaml --name flow
+uv run python train.py --config configs/flow.yaml --name flow_p1
 ```
 Runs write to `runs/<name>/` (`ckpt/best.pt` = EMA checkpoint with the best training-set FID). An interrupted run
 resumes when the same command is run again. Parameter caps and the 50-NFE limit are checked automatically.
@@ -70,7 +70,7 @@ resumes when the same command is run again. Parameter caps and the 50-NFE limit 
 ```bash
 uv run python sample.py --ckpt runs/tdvae_wide16_b0.2/ckpt/best.pt --out outputs/vae
 uv run python sample.py --ckpt runs/diffusion_c288/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
-uv run python sample.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+uv run python sample.py --ckpt runs/flow_p1/ckpt/best.pt --out outputs/flow
 uv run python tools/clean_fid_test.py eval --folder outputs/vae/fid
 uv run python tools/clean_fid_test.py eval --folder outputs/diffusion/fid
 uv run python tools/clean_fid_test.py eval --folder outputs/flow/fid
@@ -81,7 +81,7 @@ uv run python tools/clean_fid_test.py eval --folder outputs/flow/fid
 ```bash
 uv run python tools/interpolate.py --ckpt runs/tdvae_wide16_b0.2/ckpt/best.pt --out outputs/vae
 uv run python tools/interpolate.py --ckpt runs/diffusion_c288/ckpt/best.pt --out outputs/diffusion --set method.sampler=dpmpp_2m method.steps=25
-uv run python tools/interpolate.py --ckpt runs/flow/ckpt/best.pt --out outputs/flow
+uv run python tools/interpolate.py --ckpt runs/flow_p1/ckpt/best.pt --out outputs/flow
 uv run python tools/nearest_neighbors.py --samples outputs/vae/qual outputs/diffusion/qual outputs/flow/qual
 ```
 `interp_8x10.png`: each row slerps between two fixed-seed noise inputs. `nn_inception.png`: the first 8 qualitative
